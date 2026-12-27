@@ -81,6 +81,17 @@ $(REF): tools/native.sh build/.assets
 	cp build/reference/zig-out/native/bin/tensorfold-native $@
 
 reference: $(REF)
+
+# Controlled graph comparison. No TensorFold dependency in the normal release.
+.PHONY: matched matched-bench
+matched: build/matched/ready
+build/matched/ready: $(SOURCES) $(wildcard shared/*) tools/native.sh tools/matched.sh Makefile
+	bash tools/matched.sh
+	touch $@
+
+matched-bench: matched $(BF)
+	python3 bench/matched.py --model "$(MODEL)"
+
 data:
 	python3 bench/quality.py --prepare
 

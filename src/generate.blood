@@ -77,13 +77,13 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
     }
     for id in prompt { if id >= 248320 { fail GpuError { reason: "invalid prompt token" } } }
     errdefer { discard(); reset(mut e) }
-    let start = Metal.time()
+    let start = Metal.phase(1)
     let cached = restore(e, prompt)?
     // When replay starts before the old checkpoint, later KV writes invalidate it.
     if cached == 0 { reset(mut e) }
     prefill(mut e, prompt, cached)?
     let first = picks(e, false)?[0]
-    let split = Metal.time()
+    let split = Metal.phase(2)
     let history = Vec.with_capacity<u32>(prompt.len() + limit)
     for token in prompt { history.push(token) }
     let stopped = eos(first, ignore_eos)
@@ -140,7 +140,7 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
     }
     // A final rejected draft may have queued restoration blits.
     submit()?
-    let end = Metal.time()
+    let end = Metal.phase(0)
     Generation { tokens: history.slice(prompt.len(), history.len()), stopped, cached, drafted, accepted,
         prefill_ns: split - start, decode_ns: end - split }
 }

@@ -1,0 +1,30 @@
+namespace bloodflow
+
+priv extern service Trial {
+    fn request(mut ids: [u32], mut limit: u32) -> u32 = "bf_request"
+    fn report(ids: [u32], cached: u64, drafted: u64, accepted: u64) = "bf_report"
+}
+
+priv fn trial(args: [str]) -> u8 needs { Metal, Trial, std.sys.Fs }
+    fails { GpuError, InvalidCheckpoint, std.sys.IoError } {
+    if args.len() != 2 || (args[1] != "plain" && args[1] != "mtp") { return 2 }
+    if Metal.open() == 0 { fail GpuError { reason: "cannot initialise matched backend" } }
+    defer Metal.close()
+    bind_pipelines()?
+    let weights = load_weights(args[0])?
+    let engine = new_engine(move weights, 8192, args[1] == "mtp")?
+    let ids = Vec.filled<u32>(8192, 0)
+    let limit = 0u32
+    while true {
+        let n = Trial.request(mut ids, mut limit).to_u64()
+        if n == 0 { break }
+        if n > ids.len() { fail GpuError { reason: "invalid request" } }
+        let result = generate(mut engine, ids[..n], limit.to_u64(), true)?
+        Trial.report(result.tokens, result.cached, result.drafted, result.accepted)
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } fails { GpuError, InvalidCheckpoint, std.sys.IoError } {
+    provide { Metal, Trial } { trial(std.os.args())? }
+}

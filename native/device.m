@@ -19,6 +19,12 @@ static NSMutableArray<id<MTLBuffer>> *storage;
 
 uint64_t bf_time(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
+#ifdef BF_MATCHED
+#include "../shared/meter.h"
+#else
+uint64_t bf_phase(uint32_t phase) { (void)phase; return bf_time(); }
+#endif
+
 uint8_t bf_open(void) {
     @autoreleasepool {
         if (device) return 0;
@@ -93,6 +99,9 @@ uint64_t bf_map(const void *path, size_t n, uint64_t *length) {
 uint8_t bf_host_copy(const View *src, const View *dst) {
     id<MTLBuffer> from = resolve(src), to = resolve(dst);
     if (!from || !to || src->size != dst->size) return 0;
+#ifdef BF_MATCHED
+    tracePair(1, src, dst);
+#endif
     memmove((char *)to.contents + dst->offset, (const char *)from.contents + src->offset, src->size);
     return 1;
 }
@@ -102,6 +111,9 @@ uint8_t bf_download(const View *v, void *data, size_t bytes) {
         id<MTLBuffer> b = resolve(v);
         if (!b || bytes > v->size) return 0;
         memcpy(data, (const char *)b.contents + v->offset, bytes);
+#ifdef BF_MATCHED
+        traceData(2, v, data, bytes);
+#endif
         return 1;
     }
 }
@@ -111,6 +123,9 @@ uint8_t bf_upload(const View *v, const void *data, size_t bytes) {
         id<MTLBuffer> b = resolve(v);
         if (!b || bytes > v->size) return 0;
         memcpy((char *)b.contents + v->offset, data, bytes);
+#ifdef BF_MATCHED
+        traceData(3, v, data, bytes);
+#endif
         return 1;
     }
 }
@@ -123,6 +138,9 @@ uint8_t bf_blit(const View *src, const View *dst, uint8_t zero) {
     @autoreleasepool {
         id<MTLBuffer> from = resolve(src), to = resolve(dst);
         if (!from || !to || src->size != dst->size) return 0;
+#ifdef BF_MATCHED
+        tracePair(zero ? 4 : 5, src, dst);
+#endif
         begin();
         if (compute) { [compute endEncoding]; compute = nil; }
         id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
@@ -153,6 +171,9 @@ uint8_t bf_dispatch(uint32_t slot, const View *views, size_t count,
         if (slot >= MaxPipelines || !threads || !x || !y || count > 30 || nargs > 1024) return 0;
         id<MTLComputePipelineState> pipeline = pipelines[slot];
         if (threads > pipeline.maxTotalThreadsPerThreadgroup) return 0;
+#ifdef BF_MATCHED
+        traceDispatch(slot, views, count, args, nargs, x, y, threads);
+#endif
         begin();
         if (!compute) compute = [command computeCommandEncoder];
         if (!compute) return 0;
@@ -178,8 +199,14 @@ uint8_t bf_end(uint8_t submit) {
         if (compute) { [compute endEncoding]; compute = nil; }
         BOOL ok = YES;
         if (command && submit) {
+#ifdef BF_MATCHED
+            uint64_t submitted = bf_time();
+#endif
             [command commit];
             [command waitUntilCompleted];
+#ifdef BF_MATCHED
+            recordCommand(command, bf_time() - submitted);
+#endif
             ok = command.status == MTLCommandBufferStatusCompleted;
             if (!ok) NSLog(@"Metal command failed: %@", command.error);
         }
