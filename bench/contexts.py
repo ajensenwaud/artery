@@ -84,8 +84,8 @@ def prepare(args, root):
              'code': (f'// {name}\n{text}' for name, text in source_files(root)),
              'agentic': transcript(source_files(root))}
     inputs = {}
-    for workload, suffix in ENDINGS.items():
-        ending = tokenize(args.model, suffix)
+    for workload in args.workloads:
+        ending = tokenize(args.model, ENDINGS[workload])
         tokens = corpus(args.model, texts[workload], max(args.windows) - REPLY - len(ending))
         inputs[workload] = tokens, ending
         print('Prepared', workload, len(tokens) + len(ending), 'prompt tokens', flush=True)
@@ -100,12 +100,12 @@ def request(inputs, context, workload):
                 seed=42, ignore_eos=True, return_token_ids=True, stream=False)
 
 
-def schedule(windows):
+def schedule(windows, workloads=ENDINGS, modes=MODES):
     # Alternate launch order; complete a pair before moving to the next cell.
     for i, context in enumerate(windows):
-        for j, workload in enumerate(ENDINGS):
-            for k, mode in enumerate(MODES):
-                labels = protocol.LABELS if (i + j + k) % 2 == 0 else protocol.LABELS[::-1]
+        for j, workload in enumerate(workloads):
+            for mode in modes:
+                labels = protocol.LABELS if (i + j + MODES.index(mode)) % 2 == 0 else protocol.LABELS[::-1]
                 for label in labels:
                     yield context, workload, mode, label
 
@@ -157,11 +157,11 @@ def sweep(args):
     meta = run.metadata(args)
     root = Path('build/reference') / meta['reference_revision'] / 'zig'
     inputs, sources = prepare(args, root)
-    plan = list(schedule(args.windows))
+    plan = list(schedule(args.windows, args.workloads, args.modes))
     hashes = {f'{c}-{w}': protocol.token_sha(request(inputs, c, w)['prompt'])
-              for c in args.windows for w in ENDINGS}
+              for c in args.windows for w in args.workloads}
     config = dict(schema='artery-context-sweep-1', metadata=meta, prose=sources, prompts=hashes,
-                  windows=args.windows, workloads=list(ENDINGS), modes=list(MODES), measurements=len(plan),
+                  windows=args.windows, workloads=args.workloads, modes=args.modes, measurements=len(plan),
                   max_tokens=REPLY, warmup_prompt=2064, warmup_reply=8, parallel=1, prompt_cache=False,
                   mtp_drafts=1, TF_X3_COPY_CAP=0, timer='server prefill through token 1; decode tokens 2..128')
     path = args.output / 'report.json'
@@ -204,10 +204,13 @@ def main():
     p.add_argument('--model', type=Path, required=True)
     p.add_argument('--port', type=int, default=18431)
     p.add_argument('--windows', nargs='+', type=int, choices=WINDOWS, default=list(WINDOWS))
+    p.add_argument('--workloads', nargs='+', choices=ENDINGS, default=list(ENDINGS))
+    p.add_argument('--modes', nargs='+', choices=MODES, default=list(MODES))
     p.add_argument('--inputs', type=Path, default=Path('build/context-inputs'))
     p.add_argument('--output', type=Path, default=Path('build/context-sweep'))
     args = p.parse_args()
-    require(len(set(args.windows)) == len(args.windows), 'duplicate context')
+    for values in (args.windows, args.workloads, args.modes):
+        require(len(set(values)) == len(values), 'duplicate benchmark selection')
     args.base = f'http://{run.HOST}:{args.port}'
     args.no_prompt_cache, args.reply_cache, args.mtp_only = True, False, True
     args.labels = protocol.LABELS

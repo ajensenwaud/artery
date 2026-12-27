@@ -24,6 +24,14 @@ class ContextTest(unittest.TestCase):
             self.assertEqual(body['prompt'][-2:], [2, 3])
             self.assertTrue(body['ignore_eos'])
 
+    def test_mtp_prose_and_code_only(self):
+        windows = (32768, 65536, 131072)
+        tasks = ('prose', 'code')
+        plan = list(contexts.schedule(windows, tasks, ['mtp']))
+        self.assertEqual(len(plan), 12)
+        self.assertEqual(plan, [item for item in contexts.schedule(windows)
+                                if item[1] in tasks and item[2] == 'mtp'])
+
     def test_servers(self):
         for ctx in contexts.WINDOWS:
             for mode in contexts.MODES:
