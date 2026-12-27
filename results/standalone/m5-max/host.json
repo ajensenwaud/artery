@@ -1,0 +1,1685 @@
+{
+  "checkpoint": "ecc9af014a43f7fe9d2774f008dae816544dfce4",
+  "checkpoint_manifest_sha256": "b838fe2762ffb1452b56460989f26e2d60a85f5004780911ee001057154713af",
+  "machine": "macOS-27.0.1-arm64-arm-64bit",
+  "binary_sha256": {
+    "baseline": "ee49a759c94ee3689ae0eb1bbefe40c6dd333efc44c8009b46835c0fcc0b7712",
+    "portable": "281886b8be8631dead9e789f12ca67e75604f2a7176d8ec54282f6aa4fba3cd6",
+    "native": "5576dacf5fdfcec7186241a2c213062e1255577611e0428fdaf8d40829b4c080",
+    "pgo": "13bfbc3b3191319962b3b70a1ac231afea86380de2be9a9581d5c73a66b50acd"
+  },
+  "bloodflow_metallib_sha256": "776ea0fe2f1b84f6d701ae74ca1c1251a4477c21fc8fd472400dc77567755219",
+  "cpu": "Apple M5 Max",
+  "toolchain": "Blood 0.0.25",
+  "revision": "8c8c3b6ad20040356ebeb2345ffb931e54eeb487",
+  "baseline_revision": "1b7328827c84606f76e5ce6cdc3a5eae6b3fc793",
+  "builds": {
+    "baseline": "prior --release (same binary as paired.json)",
+    "portable": "make",
+    "native": "make native (BLOOD_CPU=native --opt 3 --lto thin)",
+    "pgo": "make pgo (native plus merged profiles from check and MTP generation; 0 stale, 535 live functions unprofiled)"
+  },
+  "allocation_probe": {
+    "measurement": "Blood counters from after history reservation and first emission to the end of the generation loop. Host time includes encoding and readback, excludes synchronous submits. Two mirrored runs per mode. Original uses a separately instrumented release build of 1b73288; throughput uses the unmodified binary.",
+    "prompt": "The first ten prime numbers are",
+    "warmup": 8,
+    "tokens": 65,
+    "ignore_eos": true,
+    "output_ids": [
+      25,
+      220,
+      17,
+      11,
+      220,
+      18,
+      11,
+      220,
+      20,
+      11,
+      220,
+      22,
+      11,
+      220,
+      16,
+      16,
+      11,
+      220,
+      16,
+      18,
+      11,
+      220,
+      16,
+      22,
+      11,
+      220,
+      16,
+      24,
+      11,
+      220,
+      17,
+      18,
+      11,
+      321,
+      220,
+      17,
+      24,
+      13,
+      11747,
+      1439,
+      4947,
+      11,
+      1304,
+      1330,
+      62700,
+      1680,
+      421,
+      836,
+      1918,
+      369,
+      430,
+      3349,
+      430,
+      3102,
+      13,
+      3437,
+      369,
+      411,
+      6966,
+      1918,
+      30,
+      271,
+      1206,
+      33363,
+      279
+    ],
+    "original_probe_sha256": "ecc9cc905b79033bb7fa3452880a09511c09d154411f04071b00a4efde67f608",
+    "samples": {
+      "plain": {
+        "original_probe": [
+          {
+            "steps": 64,
+            "host_ns": 36484078,
+            "submit_ns": 689165088,
+            "heap_allocs": 196864,
+            "heap_bytes": 15791104,
+            "buffer_copies": 0
+          },
+          {
+            "steps": 64,
+            "host_ns": 36322339,
+            "submit_ns": 661538786,
+            "heap_allocs": 196864,
+            "heap_bytes": 15791104,
+            "buffer_copies": 0
+          }
+        ],
+        "portable": [
+          {
+            "steps": 64,
+            "host_ns": 22868210,
+            "submit_ns": 684565623,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          },
+          {
+            "steps": 64,
+            "host_ns": 23357790,
+            "submit_ns": 671520293,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          }
+        ],
+        "native": [
+          {
+            "steps": 64,
+            "host_ns": 22950583,
+            "submit_ns": 681482125,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          },
+          {
+            "steps": 64,
+            "host_ns": 24826379,
+            "submit_ns": 717903704,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          }
+        ],
+        "pgo": [
+          {
+            "steps": 64,
+            "host_ns": 23151750,
+            "submit_ns": 680137333,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          },
+          {
+            "steps": 64,
+            "host_ns": 23193792,
+            "submit_ns": 681635958,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          }
+        ]
+      },
+      "mtp": {
+        "original_probe": [
+          {
+            "steps": 35,
+            "host_ns": 25009670,
+            "submit_ns": 502419913,
+            "heap_allocs": 113130,
+            "heap_bytes": 9095668,
+            "buffer_copies": 34
+          },
+          {
+            "steps": 35,
+            "host_ns": 25508123,
+            "submit_ns": 526826127,
+            "heap_allocs": 113130,
+            "heap_bytes": 9095668,
+            "buffer_copies": 34
+          }
+        ],
+        "portable": [
+          {
+            "steps": 35,
+            "host_ns": 16267703,
+            "submit_ns": 497771130,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          },
+          {
+            "steps": 35,
+            "host_ns": 16150169,
+            "submit_ns": 503123165,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          }
+        ],
+        "native": [
+          {
+            "steps": 35,
+            "host_ns": 17122676,
+            "submit_ns": 506738282,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          },
+          {
+            "steps": 35,
+            "host_ns": 15892128,
+            "submit_ns": 500717872,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          }
+        ],
+        "pgo": [
+          {
+            "steps": 35,
+            "host_ns": 16743163,
+            "submit_ns": 500722087,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          },
+          {
+            "steps": 35,
+            "host_ns": 15012578,
+            "submit_ns": 495729630,
+            "heap_allocs": 0,
+            "heap_bytes": 0,
+            "buffer_copies": 0
+          }
+        ]
+      }
+    }
+  },
+  "timing": "Median tokens/s over cold samples, warm server. Prefill includes first token; decode times remaining tokens. End-to-end divides completion count by HTTP latency. No outlier exclusions. Order and individual samples are retained.",
+  "workloads": "bench.speed.workload, model qwen4, seed 42, greedy. All prompt IDs, output IDs, text and cache counts match for equal requests. Draft counts and acceptances match within each mode.",
+  "compiler": {
+    "method": "make host-bench. Fresh processes, one server at a time, mirrored order per mode, 3 cold requests plus prefix probe per launch.",
+    "median_tps": {
+      "plain": {
+        "baseline": {
+          "prefill": 332.6317919281094,
+          "decode": 85.67894864039845,
+          "end_to_end": 35.54309535430467
+        },
+        "portable": {
+          "prefill": 306.8240990363539,
+          "decode": 85.4486750431005,
+          "end_to_end": 33.74538105302378
+        },
+        "native": {
+          "prefill": 289.5855225155546,
+          "decode": 83.16766094096458,
+          "end_to_end": 32.15617239537221
+        },
+        "pgo": {
+          "prefill": 309.6523141187972,
+          "decode": 84.87256530527814,
+          "end_to_end": 33.85499422112335
+        }
+      },
+      "mtp": {
+        "baseline": {
+          "prefill": 328.0261848519064,
+          "decode": 119.11005980429272,
+          "end_to_end": 39.73668963135289
+        },
+        "portable": {
+          "prefill": 326.9721613660039,
+          "decode": 117.44375885354644,
+          "end_to_end": 39.392506097289946
+        },
+        "native": {
+          "prefill": 327.34484501890773,
+          "decode": 118.04225580485284,
+          "end_to_end": 39.422283860669324
+        },
+        "pgo": {
+          "prefill": 324.4145885862372,
+          "decode": 118.07365128774511,
+          "end_to_end": 39.25925331836724
+        }
+      }
+    },
+    "trials": [
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          340.94105,
+          336.55511,
+          298.89496
+        ],
+        "decode": [
+          85.93231,
+          85.42559,
+          83.20189
+        ],
+        "end_to_end": [
+          36.02079,
+          35.66145,
+          32.87005
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          335.03657,
+          275.00934,
+          271.6512
+        ],
+        "decode": [
+          85.91465,
+          84.6625,
+          83.93861
+        ],
+        "end_to_end": [
+          35.65037,
+          31.42286,
+          31.08218
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "native",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          327.2485,
+          272.55272,
+          263.75633
+        ],
+        "decode": [
+          85.52291,
+          82.11606,
+          83.00484
+        ],
+        "end_to_end": [
+          35.09172,
+          30.89472,
+          30.38135
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "pgo",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          335.19745,
+          309.5155,
+          297.17487
+        ],
+        "decode": [
+          86.99243,
+          84.84182,
+          84.54098
+        ],
+        "end_to_end": [
+          35.85783,
+          33.84826,
+          32.95931
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "pgo",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          335.71958,
+          309.78912,
+          292.97643
+        ],
+        "decode": [
+          87.45199,
+          84.90331,
+          84.03236
+        ],
+        "end_to_end": [
+          35.95248,
+          33.86173,
+          32.61098
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "native",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          335.42839,
+          306.61833,
+          271.94245
+        ],
+        "decode": [
+          87.81072,
+          83.33048,
+          79.83315
+        ],
+        "end_to_end": [
+          36.00924,
+          33.41762,
+          30.53928
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          334.25047,
+          314.33505,
+          299.31315
+        ],
+        "decode": [
+          86.24219,
+          85.74869,
+          85.14866
+        ],
+        "end_to_end": [
+          35.67349,
+          34.29397,
+          33.19679
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          335.28068,
+          329.9829,
+          313.82065
+        ],
+        "decode": [
+          86.71061,
+          86.36298,
+          84.67925
+        ],
+        "end_to_end": [
+          35.81834,
+          35.42474,
+          34.0912
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "pgo",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 146,
+        "accepted": 138,
+        "prefill": [
+          332.88448,
+          323.25655,
+          303.72772
+        ],
+        "decode": [
+          121.98932,
+          115.87805,
+          115.20199
+        ],
+        "end_to_end": [
+          40.404,
+          38.95209,
+          37.28152
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "native",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 146,
+        "accepted": 138,
+        "prefill": [
+          335.34521,
+          328.16926,
+          304.41862
+        ],
+        "decode": [
+          124.01324,
+          116.05822,
+          115.88915
+        ],
+        "end_to_end": [
+          40.82346,
+          39.3658,
+          37.41041
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 146,
+        "accepted": 138,
+        "prefill": [
+          335.15634,
+          326.12315,
+          306.00149
+        ],
+        "decode": [
+          122.5898,
+          116.55942,
+          117.15246
+        ],
+        "end_to_end": [
+          40.674,
+          39.25872,
+          37.67272
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 146,
+        "accepted": 138,
+        "prefill": [
+          338.59588,
+          329.79013,
+          326.26224
+        ],
+        "decode": [
+          121.97725,
+          121.22174,
+          117.76771
+        ],
+        "end_to_end": [
+          40.86591,
+          40.06893,
+          39.40445
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 146,
+        "accepted": 138,
+        "prefill": [
+          334.87778,
+          320.15983,
+          305.70058
+        ],
+        "decode": [
+          120.45241,
+          116.22143,
+          115.8744
+        ],
+        "end_to_end": [
+          40.39757,
+          38.74059,
+          37.51627
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 146,
+        "accepted": 138,
+        "prefill": [
+          336.02723,
+          327.82118,
+          303.71351
+        ],
+        "decode": [
+          124.45639,
+          117.73506,
+          114.67473
+        ],
+        "end_to_end": [
+          40.92764,
+          39.52629,
+          37.22691
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "native",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 146,
+        "accepted": 138,
+        "prefill": [
+          329.71799,
+          326.52043,
+          317.86621
+        ],
+        "decode": [
+          117.82932,
+          118.25519,
+          120.51462
+        ],
+        "end_to_end": [
+          39.68922,
+          39.47877,
+          39.01
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "pgo",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 146,
+        "accepted": 138,
+        "prefill": [
+          343.47891,
+          320.38273,
+          325.57263
+        ],
+        "decode": [
+          126.7128,
+          116.3918,
+          119.7555
+        ],
+        "end_to_end": [
+          41.78067,
+          38.78064,
+          39.56641
+        ]
+      }
+    ]
+  },
+  "crossover": {
+    "method": "Two-build ABBA BAAB, reversed for MTP. Two workloads per launch; short-first and long-first alternate. 2 cold requests and a prefix probe per workload.",
+    "median_tps": {
+      "plain": {
+        "512": {
+          "baseline": {
+            "prefill": 316.62346707140085,
+            "decode": 87.80959222813175,
+            "end_to_end": 34.71736445478781
+          },
+          "portable": {
+            "prefill": 249.41718380407838,
+            "decode": 81.76514987672606,
+            "end_to_end": 29.29425933067923
+          }
+        },
+        "32": {
+          "baseline": {
+            "prefill": 333.6396225677021,
+            "decode": 88.67121274171615,
+            "end_to_end": 82.1982417401797
+          },
+          "portable": {
+            "prefill": 308.80257980367696,
+            "decode": 83.34083102187284,
+            "end_to_end": 77.11338241687287
+          }
+        }
+      },
+      "mtp": {
+        "512": {
+          "portable": {
+            "prefill": 251.25692503457645,
+            "decode": 106.92164207711792,
+            "end_to_end": 32.11909864572277
+          },
+          "baseline": {
+            "prefill": 251.98290430378447,
+            "decode": 106.5343930781107,
+            "end_to_end": 31.878837499407247
+          }
+        },
+        "32": {
+          "portable": {
+            "prefill": 265.024643177322,
+            "decode": 104.20272428392883,
+            "end_to_end": 92.91903332614442
+          },
+          "baseline": {
+            "prefill": 264.78426265080475,
+            "decode": 105.2247345223162,
+            "end_to_end": 93.93150145633251
+          }
+        }
+      }
+    },
+    "trials": [
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          316.07991,
+          307.67577
+        ],
+        "decode": [
+          88.57678,
+          89.59274
+        ],
+        "end_to_end": [
+          34.85019,
+          34.42845
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          343.59891,
+          331.88576
+        ],
+        "decode": [
+          90.74659,
+          87.91567
+        ],
+        "end_to_end": [
+          84.09853,
+          81.45835
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          342.63179,
+          343.65419
+        ],
+        "decode": [
+          89.81915,
+          89.06944
+        ],
+        "end_to_end": [
+          83.3373,
+          82.6535
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          245.66061,
+          275.88811
+        ],
+        "decode": [
+          87.60833,
+          83.62731
+        ],
+        "end_to_end": [
+          29.55581,
+          31.35666
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          296.99848,
+          249.91646
+        ],
+        "decode": [
+          83.14212,
+          74.24831
+        ],
+        "end_to_end": [
+          32.73051,
+          28.18218
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          277.69245,
+          283.95317
+        ],
+        "decode": [
+          77.11944,
+          80.6803
+        ],
+        "end_to_end": [
+          71.19116,
+          74.37624
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          334.95887,
+          327.24805
+        ],
+        "decode": [
+          87.69554,
+          88.5629
+        ],
+        "end_to_end": [
+          81.32263,
+          81.91801
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          284.98656,
+          244.73702
+        ],
+        "decode": [
+          78.26045,
+          80.01476
+        ],
+        "end_to_end": [
+          31.17617,
+          28.58833
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          275.31523,
+          248.9179
+        ],
+        "decode": [
+          78.63782,
+          78.98439
+        ],
+        "end_to_end": [
+          30.58281,
+          28.75844
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          267.41631,
+          266.98792
+        ],
+        "decode": [
+          79.79907,
+          77.61791
+        ],
+        "end_to_end": [
+          73.25251,
+          71.37391
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          334.14713,
+          339.75689
+        ],
+        "decode": [
+          88.76139,
+          88.58104
+        ],
+        "end_to_end": [
+          82.22001,
+          82.17647
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          323.16273,
+          317.16702
+        ],
+        "decode": [
+          87.93956,
+          86.40096
+        ],
+        "end_to_end": [
+          35.22256,
+          34.58454
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          338.40199,
+          334.18579
+        ],
+        "decode": [
+          88.78319,
+          87.67962
+        ],
+        "end_to_end": [
+          36.34664,
+          35.89392
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          326.37702,
+          333.13211
+        ],
+        "decode": [
+          89.61,
+          89.96073
+        ],
+        "end_to_end": [
+          82.79079,
+          83.22596
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          334.13674,
+          333.65199
+        ],
+        "decode": [
+          88.23942,
+          86.00137
+        ],
+        "end_to_end": [
+          81.77102,
+          79.85052
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          247.63506,
+          240.75711
+        ],
+        "decode": [
+          81.88033,
+          81.64997
+        ],
+        "end_to_end": [
+          29.03271,
+          28.47655
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 98,
+        "accepted": 92,
+        "prefill": [
+          308.64733,
+          258.10203
+        ],
+        "decode": [
+          107.42804,
+          103.00362
+        ],
+        "end_to_end": [
+          36.82056,
+          32.19327
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 164,
+        "accepted": 153,
+        "prefill": [
+          239.19728,
+          236.93981
+        ],
+        "decode": [
+          103.46043,
+          97.70098
+        ],
+        "end_to_end": [
+          91.32024,
+          86.72972
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 164,
+        "accepted": 153,
+        "prefill": [
+          331.04764,
+          285.27339
+        ],
+        "decode": [
+          119.90855,
+          104.86819
+        ],
+        "end_to_end": [
+          107.94295,
+          94.28468
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 98,
+        "accepted": 92,
+        "prefill": [
+          246.89502,
+          254.44144
+        ],
+        "decode": [
+          104.36184,
+          106.23573
+        ],
+        "end_to_end": [
+          31.33877,
+          32.17787
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 98,
+        "accepted": 92,
+        "prefill": [
+          309.75632,
+          256.00728
+        ],
+        "decode": [
+          108.82359,
+          104.54785
+        ],
+        "end_to_end": [
+          37.07425,
+          32.16119
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 164,
+        "accepted": 153,
+        "prefill": [
+          251.42861,
+          247.82119
+        ],
+        "decode": [
+          105.58128,
+          100.84482
+        ],
+        "end_to_end": [
+          93.57832,
+          89.65873
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 164,
+        "accepted": 153,
+        "prefill": [
+          334.40357,
+          280.14622
+        ],
+        "decode": [
+          122.75072,
+          103.35167
+        ],
+        "end_to_end": [
+          110.34869,
+          92.88889
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 98,
+        "accepted": 92,
+        "prefill": [
+          245.00036,
+          250.99545
+        ],
+        "decode": [
+          106.41524,
+          108.98714
+        ],
+        "end_to_end": [
+          31.34938,
+          32.1117
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 98,
+        "accepted": 92,
+        "prefill": [
+          306.85117,
+          249.52436
+        ],
+        "decode": [
+          108.39002,
+          104.63494
+        ],
+        "end_to_end": [
+          36.79415,
+          31.59648
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 164,
+        "accepted": 153,
+        "prefill": [
+          254.36145,
+          255.15841
+        ],
+        "decode": [
+          107.25469,
+          102.47963
+        ],
+        "end_to_end": [
+          94.9484,
+          91.24319
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 164,
+        "accepted": 153,
+        "prefill": [
+          334.38119,
+          299.89239
+        ],
+        "decode": [
+          125.69633,
+          109.9963
+        ],
+        "end_to_end": [
+          112.69221,
+          98.89225
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 98,
+        "accepted": 92,
+        "prefill": [
+          239.48846,
+          251.5184
+        ],
+        "decode": [
+          110.55662,
+          108.58662
+        ],
+        "end_to_end": [
+          31.18039,
+          32.1265
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 98,
+        "accepted": 92,
+        "prefill": [
+          273.38874,
+          218.79186
+        ],
+        "decode": [
+          100.72288,
+          99.77206
+        ],
+        "end_to_end": [
+          33.24539,
+          28.40018
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 164,
+        "accepted": 153,
+        "prefill": [
+          249.90307,
+          242.54366
+        ],
+        "decode": [
+          104.94502,
+          101.64299
+        ],
+        "end_to_end": [
+          92.94918,
+          90.0609
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 51,
+        "output_tokens": 160,
+        "cached_prefix": 18,
+        "drafted": 164,
+        "accepted": 153,
+        "prefill": [
+          326.86188,
+          274.41011
+        ],
+        "decode": [
+          119.34686,
+          100.31599
+        ],
+        "end_to_end": [
+          107.36005,
+          90.24671
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": 258,
+        "drafted": 98,
+        "accepted": 92,
+        "prefill": [
+          238.87619,
+          245.32682
+        ],
+        "decode": [
+          107.40917,
+          106.83306
+        ],
+        "end_to_end": [
+          30.87358,
+          31.4134
+        ]
+      }
+    ]
+  },
+  "interleaved": {
+    "method": "Two resident servers per mode, one request at a time. AB then BA repeated 4 times, reversed for MTP. 8 cold requests per build and mode. No prefix probe.",
+    "median_tps": {
+      "plain": {
+        "baseline": {
+          "prefill": 255.79108097291106,
+          "decode": 85.375120651318,
+          "end_to_end": 30.060634621263908
+        },
+        "portable": {
+          "prefill": 253.43528230760558,
+          "decode": 86.14147234368949,
+          "end_to_end": 29.502001040029736
+        }
+      },
+      "mtp": {
+        "portable": {
+          "prefill": 275.9351131324504,
+          "decode": 124.5309578855122,
+          "end_to_end": 35.78837532513403
+        },
+        "baseline": {
+          "prefill": 277.82799048631375,
+          "decode": 125.09268217558358,
+          "end_to_end": 35.760524467804785
+        }
+      }
+    },
+    "trials": [
+      {
+        "mode": "plain",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": null,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          280.55387,
+          220.92182,
+          280.29259,
+          216.05958,
+          266.94991,
+          242.93417,
+          294.278,
+          244.63226
+        ],
+        "decode": [
+          85.59452,
+          83.4671,
+          86.07083,
+          82.44217,
+          84.66535,
+          85.38831,
+          85.36193,
+          85.85475
+        ],
+        "end_to_end": [
+          31.96016,
+          27.0961,
+          31.99764,
+          26.57709,
+          30.835,
+          29.08696,
+          32.88308,
+          29.28627
+        ]
+      },
+      {
+        "mode": "plain",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": null,
+        "drafted": 0,
+        "accepted": 0,
+        "prefill": [
+          127.40403,
+          297.03298,
+          240.13964,
+          259.07755,
+          241.44795,
+          279.77956,
+          247.79301,
+          293.53781
+        ],
+        "decode": [
+          90.28234,
+          83.63595,
+          85.54672,
+          76.70177,
+          80.3743,
+          87.9743,
+          88.39422,
+          86.73623
+        ],
+        "end_to_end": [
+          18.38619,
+          32.8109,
+          28.89269,
+          29.1764,
+          28.38547,
+          32.21143,
+          29.82761,
+          33.04511
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "portable",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": null,
+        "drafted": 387,
+        "accepted": 371,
+        "prefill": [
+          302.39656,
+          263.37468,
+          285.2188,
+          263.6222,
+          294.70912,
+          266.65143,
+          299.08199,
+          249.25037
+        ],
+        "decode": [
+          123.86805,
+          119.76275,
+          124.64951,
+          124.41241,
+          128.16759,
+          127.02238,
+          125.50227,
+          120.07039
+        ],
+        "end_to_end": [
+          38.01736,
+          34.1594,
+          36.55521,
+          34.53327,
+          37.71939,
+          35.02155,
+          37.87786,
+          32.83323
+        ]
+      },
+      {
+        "mode": "mtp",
+        "build": "baseline",
+        "prompt_tokens": 531,
+        "output_tokens": 96,
+        "cached_prefix": null,
+        "drafted": 387,
+        "accepted": 371,
+        "prefill": [
+          239.93187,
+          296.71692,
+          253.48921,
+          298.62397,
+          247.20448,
+          300.82975,
+          258.93906,
+          300.15138
+        ],
+        "decode": [
+          124.52516,
+          124.00557,
+          125.66021,
+          126.15515,
+          127.27544,
+          127.85487,
+          124.19714,
+          119.93014
+        ],
+        "end_to_end": [
+          32.24712,
+          37.52988,
+          33.6647,
+          37.89544,
+          33.15771,
+          38.24302,
+          34.07021,
+          37.45084
+        ]
+      }
+    ]
+  },
+  "validated_http_requests": {
+    "warmup": 52,
+    "cold": 144,
+    "prefix": 48,
+    "resume": 48
+  },
+  "sample_hashes": {
+    "1822eb088ae8b0919035df8ff1d9a36a6f15d3480feb89a7184812fb5435d1eb": {
+      "prompt": "61f0599ab432805aff13f784da6589169ea41f00a13317e4f73612c304be97e6",
+      "completion": "001d351b639b01108ac929de8b31c919ea961c1d4c48825699789ef27b9fe83d",
+      "cached_tokens": 0
+    },
+    "c3f45f77651d02b6f1ec184cb82697cb3b92630635020fa4369c6ab9d4bd8d13": {
+      "prompt": "558d0a0f2eb435b13d9394e7a7a9780ce232bab514f91e5f818b843a7d341488",
+      "completion": "3e6578d38c9df096aa3a56ab2cf359f22a9def3b9c36e0f228ed0c2bcd55815d",
+      "cached_tokens": 0
+    },
+    "196c191d51f0256b170ecf541a11d44dfd52bd4acb4f7ef23d706eb768ad6aab": {
+      "prompt": "fe521cc352c75464348140b15137f061326901ab9b76e0875e84c7710090eb2d",
+      "completion": "5d4021b7557ae7044b95e86a487ff23bd5cbd159cdad035fc237c199aebbf601",
+      "cached_tokens": 0
+    },
+    "079d3a7613aa9b48b6e7f12145d8c2cf9dbc369cdf81294a52c134f5eeff7234": {
+      "prompt": "5b1327e6e0926d2c6502f89055dda68caf7a59818c271d3fa633add237ac5c1e",
+      "completion": "3deae075ad90c6e0c3b5ad9729ea8d75b79065497ff7b4a9a2077a7fc1bfe1ee",
+      "cached_tokens": 0
+    },
+    "676b0286462408de7c06dd1468a4cbff59105c39ebef27e1c8be89936127277e": {
+      "prompt": "61f23e807474f09d409b963e365fb0ea25e5d51556558cc2187a5f1ee8536417",
+      "completion": "68c0d237214c460daab485e88662fd54f7b2c3004019bc58c0a7d441476b884f",
+      "cached_tokens": 0
+    },
+    "45aed4ae8a5c7c730763ca4a2f01280fec1a4e2b44436af8894ba37917789e18": {
+      "prompt": "9ae0c565d627461bbbf723226554a74d727ead4e4846eea330f521ea38330ab6",
+      "completion": "367910d9d68bbe25bd275ccfe5b2fa158a75af492d86d8db9d91fa516c51c44f",
+      "cached_tokens": 258
+    },
+    "62234cfb44967ba8ba6b9e58b7105087602aea34f746ae530d7464bfa1e6ac28": {
+      "prompt": "e98654ca9612e9494bed34a707ac46810195c8fd484e016ddbe6cfa13bd5e231",
+      "completion": "94549e285e0bb4af7d8caa8e915b6a0d7a227120546fc58a506c99eba191777b",
+      "cached_tokens": 0
+    },
+    "97bc0e724ca0ca5b5234dcf6ca294d5bf5b6aa4ccc79c7038f6aa8c381a5c18b": {
+      "prompt": "d6a6b2d3e2c5212d111075bf04fdcc24a3e468e4dcb3efedc524797072a58565",
+      "completion": "ac19f4003be5e08fe5a65ae2456edbe02f711599a2eadd103d7d13bf695f9314",
+      "cached_tokens": 0
+    },
+    "f737c54dbb390cc3b9b90dcece15e17d199e0ba6408e92e8404e2fca87c481ad": {
+      "prompt": "525542c30814b693d795b441a67cf28f3cdd3d14da7e9483d7a57c6c079d33fa",
+      "completion": "68c0d237214c460daab485e88662fd54f7b2c3004019bc58c0a7d441476b884f",
+      "cached_tokens": 0
+    },
+    "b59d72ca9d71ceefeeee3e94bc3102fbea8bf9d6ca8fd69210cdfdc2d45ce5a4": {
+      "prompt": "3eb299bd503ee8f4a2f1da3f7f0f460d023a1f8a1fd800ef36f070872b0bb52b",
+      "completion": "94549e285e0bb4af7d8caa8e915b6a0d7a227120546fc58a506c99eba191777b",
+      "cached_tokens": 18
+    },
+    "931262cac3627d6528b826c6c586c3575573165ccf9b12a39321d3ea03a8e317": {
+      "prompt": "63ab311069aa910b60cf6c0285133094cae6f04bdbcd8c2860c0d0dd73ce5784",
+      "completion": "ae1ce65c4b729d0e050c70c34894c2d8de8a857d9ea9042052ebb21ca39bad5a",
+      "cached_tokens": 0
+    },
+    "dad6e65224560b1a21eb6e3a3149b53beaac66b04cc4a9b78cfd065dcca6670b": {
+      "prompt": "e2285b7428eee3af22047dadf914d4a84d5f8bf19464c0eaf00137bb5313007b",
+      "completion": "ae1ce65c4b729d0e050c70c34894c2d8de8a857d9ea9042052ebb21ca39bad5a",
+      "cached_tokens": 0
+    },
+    "95d986bdc92a1c0ee5178c2d9c8ec6b8b30736ff355fac903b56177e789715ce": {
+      "prompt": "0b2fbff176b16a2e66da9f9dbfa82e0ace18167efb4e04ec4c9d6603a7916acc",
+      "completion": "ae1ce65c4b729d0e050c70c34894c2d8de8a857d9ea9042052ebb21ca39bad5a",
+      "cached_tokens": 0
+    },
+    "f57ec2326c03a1c771eca4747917beae1e6479d09186f19e8f8c82ff2d0235e7": {
+      "prompt": "10946603c267cbc0e3a2cadbeacfa2a8c045f1465ce9a840d91966663739eb50",
+      "completion": "3deae075ad90c6e0c3b5ad9729ea8d75b79065497ff7b4a9a2077a7fc1bfe1ee",
+      "cached_tokens": 0
+    },
+    "86d4979adbeb58df5ba05692599561168dca16770de8b886acb4a0b15b499654": {
+      "prompt": "4d9e8952a018b701b233c9886973c03c81bef3e87429b93a07019cc04c7d6d35",
+      "completion": "f399e70f33ea5954eb72324c4d4f647b16270297fc6e9d0d9dbc62554299b71a",
+      "cached_tokens": 0
+    }
+  }
+}
