@@ -1,0 +1,81 @@
+{
+  "scope": "Standalone single launch per mode before and after paired-column projections, two-stage argmax and full-prompt snapshots. For comparison against TensorFold use paired.json.",
+  "before": [
+    {
+      "label": "bloodflow",
+      "mode": "plain",
+      "prompt_tokens": [
+        531,
+        531,
+        531
+      ],
+      "median_prefill_tps": 287.1233362645039,
+      "median_decode_tps": 85.36421541075687,
+      "median_end_to_end_tps": 32.45304587259163,
+      "drafted": 0,
+      "accepted": 0,
+      "cold_cache_verified": true,
+      "resumed_tokens": 129
+    },
+    {
+      "label": "bloodflow",
+      "mode": "mtp",
+      "prompt_tokens": [
+        531,
+        531,
+        531
+      ],
+      "median_prefill_tps": 302.5047723289608,
+      "median_decode_tps": 123.60471693971407,
+      "median_end_to_end_tps": 38.00514803800103,
+      "drafted": 146,
+      "accepted": 138,
+      "cold_cache_verified": true,
+      "resumed_tokens": 129
+    }
+  ],
+  "after": [
+    {
+      "label": "bloodflow",
+      "mode": "plain",
+      "prompt_tokens": [
+        531,
+        531,
+        531
+      ],
+      "median_prefill_tps": 353.239857263823,
+      "median_decode_tps": 91.16474109556117,
+      "median_end_to_end_tps": 37.647497424256265,
+      "drafted": 0,
+      "accepted": 0,
+      "cold_cache_verified": true,
+      "resumed_tokens": 258
+    },
+    {
+      "label": "bloodflow",
+      "mode": "mtp",
+      "prompt_tokens": [
+        531,
+        531,
+        531
+      ],
+      "median_prefill_tps": 347.8959054175205,
+      "median_decode_tps": 127.2752118797343,
+      "median_end_to_end_tps": 42.200027354233576,
+      "drafted": 146,
+      "accepted": 138,
+      "cold_cache_verified": true,
+      "resumed_tokens": 258
+    }
+  ],
+  "profile_scope": "Fenced operator totals including encode, not throughput. Prompt: The first ten prime numbers are; 17 output tokens.",
+  "profile_ns": {
+    "embedding": 2991293,
+    "hyperconnections": 231323096,
+    "delta": 126422893,
+    "indexed": 41714208,
+    "experts": 166331874,
+    "readout": 19964999,
+    "ple": 4768208
+  }
+}
