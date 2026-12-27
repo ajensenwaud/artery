@@ -8,8 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 if __package__:
-    from . import quality, run
+    from . import audit, quality, run
 else:
+    import audit
     import quality
     import run
 
@@ -158,6 +159,39 @@ class QualityTests(unittest.TestCase):
         for name, dataset in report['datasets'].items():
             _, expected = quality.selected(name, 42, None)
             self.assertEqual([x['id'] for x in dataset['items']], [q[0] for q in expected])
+
+    @patch.object(quality, 'load', side_effect={'mmlu-pro': MMLU, 'gsm8k': GSM}.__getitem__)
+    @patch.object(quality.protocol, 'post')
+    def test_publish_requires_two_complete_receipt_sets(self, send, load):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            save = quality.protocol.save
+            meta = dict(checkpoint='snapshot', model='qwen4', bloodflow_revision='a', reference_revision='b',
+                        binary_sha256={'reference': 'x', 'bloodflow': 'y'}, bloodflow_metallib_sha256='gpu',
+                        checkpoint_manifest_sha256='model', reference_env={})
+            save(root / 'paired.json', meta)
+            reports = {}
+            for label in ('bloodflow', 'reference'):
+                identity = dict(binary=meta['binary_sha256'][label], manifest='model', metallib='gpu', environment={})
+                send.side_effect = [reply('B') for _ in MMLU] + [reply('1200') for _ in GSM]
+                # Reuse the fake response generator. Label the simulated reference rows separately.
+                complete = quality.protocol.complete
+                def fake(url, engine, body):
+                    return dict(complete(url, 'bloodflow', body), label=engine, engine=engine)
+                with patch.object(quality.protocol, 'complete', side_effect=fake):
+                    reports[label] = quality.run('http://localhost', 'qwen4', 42, None, label,
+                                                 receipts=root / 'receipts' / label, identity=identity)
+            comparison = quality.compare(reports['reference'], reports['bloodflow'])
+            save(root / 'summary.json', dict(meta, quality_comparison=comparison))
+            audit.audit(root, root, True)
+            output = root / 'quality.json'
+            self.assertEqual(audit.load(output)['reference']['gsm8k']['correct'], len(GSM))
+            output.unlink()
+            next(root.glob('receipts/reference/*/gsm8k/*.json')).unlink()
+            audit.audit(root, root, False)
+            with self.assertRaisesRegex(ValueError, 'incomplete reference gsm8k'):
+                audit.audit(root, root, True)
+            self.assertFalse(output.exists())
 
     @patch.object(quality, 'load', side_effect={'mmlu-pro': MMLU, 'gsm8k': GSM}.__getitem__)
     @patch.object(quality.protocol, 'post')
