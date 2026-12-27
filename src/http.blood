@@ -2,7 +2,8 @@ namespace artery
 
 // One request per connection. The engine and KV cache belong to this loop only.
 priv const HTTP_HEAD_LIMIT: u64 = 16384
-priv const HTTP_BODY_LIMIT: u64 = 1048576
+// One full window of six-digit token IDs, separators and request options.
+priv const HTTP_BODY_LIMIT: u64 = 8 * MAX_CONTEXT + 16384
 priv const HTTP_TIMEOUT_NS: u64 = 10000000000
 
 @derive(Show)
@@ -365,7 +366,9 @@ test "HTTP framing rejects ambiguous or unbounded request bodies" {
     assert (try http_headers("$head\r\ncontent-length: 4")).is_err()
     assert (try http_headers("$head\r\nTransfer-Encoding: chunked")).is_err()
     assert (try http_headers("POST /v1/completions HTTP/1.1")).is_err()
-    assert (try http_headers("${head}000000")).is_err()
+    let (_, large) = http_headers("POST /v1/completions HTTP/1.1\r\nContent-Length: 8404992")?
+    assert large == HTTP_BODY_LIMIT
+    assert (try http_headers("POST /v1/completions HTTP/1.1\r\nContent-Length: 8404993")).is_err()
     assert (try http_headers("GET /v1/completions HTTP/1.1")).is_err()
 }
 

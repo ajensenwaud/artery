@@ -121,6 +121,21 @@ priv fn number(s: str, max: u64) -> u64 fails { GpuError } {
     n
 }
 
+priv fn server_context(s: str) -> u64 fails { GpuError } {
+    let capacity = number(s, MAX_CONTEXT)?
+    if capacity < 2 { fail GpuError { reason: "context needs prompt and reply slots" } }
+    capacity
+}
+
+test "serve admits the full Qwen4 window but no more" {
+    assert server_context("32768")? == 32768
+    assert server_context("1048576")? == MAX_CONTEXT
+    assert (try server_context("1048577")).is_err()
+    assert (try server_context("1")).is_err()
+    assert (try server_context("-1")).is_err()
+    assert indexed_floats(MAX_CONTEXT) * 4 == 2483027968
+}
+
 priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Clock }
     fails { std.sys.IoError, InvalidCheckpoint, GpuError } {
     let n = args.len()
@@ -132,11 +147,16 @@ priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, 
     let no_cache = mode == "serve" && serve_args >= 4 && args[serve_args - 1] == "--no-prompt-cache"
     let reply_cache = mode == "serve" && serve_args >= 4 && args[serve_args - 1] == "--reply-cache"
     if no_cache || reply_cache { serve_args -= 1 }
+    let context = 8192u64
+    if mode == "serve" && serve_args >= 5 && args[serve_args - 2] == "--context" {
+        context = server_context(args[serve_args - 1])?
+        serve_args -= 2
+    }
     let server = mode == "serve" && (serve_args == 3 || (serve_args == 4 && args[3] == "mtp"))
     let generate_text = (mode == "generate" || mode == "profile" || mode == "host" || mode == "chat") &&
         (n == 4 || (n == 5 && args[4] == "mtp"))
     if !check && !tokenize && !server && !generate_text {
-        std.sys.Stdio.eprintln("usage: artery check MODEL | tokenize MODEL TEXT | serve MODEL PORT [mtp] [--no-prompt-cache|--reply-cache] [--trace-rows] | {generate|chat|profile|host} MODEL TEXT TOKENS [mtp]")
+        std.sys.Stdio.eprintln("usage: artery check MODEL | tokenize MODEL TEXT | serve MODEL PORT [mtp] [--context N] [--no-prompt-cache|--reply-cache] [--trace-rows] | {generate|chat|profile|host} MODEL TEXT TOKENS [mtp]")
         return 2
     }
     let dir = args[1]
@@ -154,7 +174,7 @@ priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, 
         check_embeddings(dir, w)?
     }
     let mtp = (server && serve_args == 4) || (generate_text && n == 5)
-    let e = new_engine_with_cache(move w, 8192, mtp || check, !no_cache)?
+    let e = new_engine_with_cache(move w, context, mtp || check, !no_cache)?
     if check {
         e.mtp = false
         check_generation(mut e, t)?

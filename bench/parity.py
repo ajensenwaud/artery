@@ -28,15 +28,16 @@ def cases(cache, sparse):
 
 def startup(log, label, mode, args):
     text = log.read_text(errors='replace')
+    context = getattr(args, 'context', 8192)
     if label == 'reference':
         ready = next((line for line in text.splitlines() if 'ready: model qwen4 ' in line), '')
-        require('context 8192 (--context), 1 lane |' in ready and 'prompt chunks of up to 16 tokens' in text
+        require(f'context {context} (--context), 1 lane |' in ready and 'prompt chunks of up to 16 tokens' in text
                 and 'lossless:' in ready and ('prompt cache' in ready) == (not args.no_prompt_cache),
                 f'unexpected native context, lanes, prompt window or cache: {log}')
     else:
         flags = (f'mtp: {mode == "mtp"}; prompt rows: 16; cache: {not args.no_prompt_cache}; '
                  f'reply cache: {args.reply_cache}').lower()
-        require(f'serving qwen4 at {args.base}/v1; context: 8192; {flags}' in text, f'unexpected Artery flags: {log}')
+        require(f'serving qwen4 at {args.base}/v1; context: {context}; {flags}' in text, f'unexpected Artery flags: {log}')
     source = speed.draft_source(SimpleNamespace(label=label, mode=mode, model='qwen4', base=args.base, server_log=log))
     require(source in (('MTP', 'MTP + copies') if mode == 'mtp' else ('off',)), f'wrong draft source: {source}')
     return source

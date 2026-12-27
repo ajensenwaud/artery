@@ -86,12 +86,18 @@ $(REF): $(REF).revision
 
 reference: $(REF)
 
-.PHONY: parity operator-check
+.PHONY: parity operator-check contexts context-results
 operator-check: build/bin/artery.metallib reference
 	bash tools/operator-check.sh build/reference/$$(cut -d' ' -f1 $(REF).revision)
 
 parity: all operator-check
 	python3 bench/parity.py --model "$(MODEL)" --sparse
+
+contexts: all reference
+	python3 -u bench/contexts.py --model "$(MODEL)"
+
+context-results:
+	@python3 bench/context_results.py
 
 .PHONY: reference-status
 reference-status:

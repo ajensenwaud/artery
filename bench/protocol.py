@@ -38,12 +38,12 @@ def token_sha(ids):
     return hashlib.sha256(','.join(map(str, ids)).encode()).hexdigest()
 
 
-def post(base, route, body):
+def post(base, route, body, *, timeout=1800):
     url = urlsplit(base)
     require(url.scheme == 'http' and url.hostname in ('localhost', '127.0.0.1', '::1')
             and not url.username and url.path in ('', '/') and not url.query and not url.fragment,
             'expected a local HTTP server root')
-    conn = HTTPConnection(url.hostname, url.port, timeout=1800)
+    conn = HTTPConnection(url.hostname, url.port, timeout=timeout)
     try:
         data = encode(body)
         start = time.perf_counter()
@@ -59,15 +59,20 @@ def post(base, route, body):
         conn.close()
 
 
-def complete(base, label, body):
+def complete(base, label, body, *, timeout=None):
     require(label in LABELS, 'unknown server')
     chat = 'messages' in body
     # The reference returns generated IDs only. Its tokenizer also renders chat templates.
     if label == 'reference':
-        rendered, _ = post(base, 'tokenize', body)
-        prompt = rendered['tokens']
-        require(rendered['count'] == len(prompt), 'tokenizer count mismatch')
-    reply, elapsed = post(base, 'chat/completions' if chat else 'completions', body)
+        if not chat and isinstance(body.get('prompt'), list):
+            # Stock /tokenize only accepts text. /completions takes raw IDs verbatim.
+            prompt = body['prompt']
+        else:
+            rendered, _ = post(base, 'tokenize', body)
+            prompt = rendered['tokens']
+            require(rendered['count'] == len(prompt), 'tokenizer count mismatch')
+    options = {} if timeout is None else {'timeout': timeout}
+    reply, elapsed = post(base, 'chat/completions' if chat else 'completions', body, **options)
     require(reply.get('model', body['model']) == body['model'], 'wrong model')
     require(len(reply['choices']) == 1, 'expected one completion')
     choice = reply['choices'][0]

@@ -62,7 +62,7 @@ priv fn indexed_blocks(p: IndexedPlan, mut a: Arena, x: Buf, cache: Buf,
 
 pub fn indexed(p: IndexedPlan, mut a: Arena, x: Buf, y: Buf, cache: Buf,
                pos: u64, rows: u64, capacity: u64) needs { Metal } fails { GpuError } {
-    if rows == 0 || rows > 32 || capacity > 1048576 || pos > capacity || rows > capacity - pos {
+    if rows == 0 || rows > WINDOW || capacity > MAX_CONTEXT || pos > capacity || rows > capacity - pos {
         fail GpuError { reason: "invalid indexed attention span" }
     }
     // Projections use FP32 slots. Pack K after RoPE and V directly into BF16.

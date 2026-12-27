@@ -31,8 +31,11 @@ def launch(label, mode, args, *, binary=None):
     command = [str(binary or BINARIES[label]), 'serve', str(args.model)]
     cache = not getattr(args, 'no_prompt_cache', False)
     trace = getattr(args, 'row_trace', None)
+    context = getattr(args, 'context', 8192)
     if label == 'artery':
         command += [str(args.port)] + (['mtp'] if mode == 'mtp' else [])
+        if context != 8192:
+            command += ['--context', str(context)]
         if not cache:
             command.append('--no-prompt-cache')
         elif getattr(args, 'reply_cache', False):
@@ -40,14 +43,14 @@ def launch(label, mode, args, *, binary=None):
         if trace:
             command.append('--trace-rows')
         return command, None
-    command += ['--name', 'qwen4', '--host', HOST, '--port', str(args.port), '--context', '8192',
+    command += ['--name', 'qwen4', '--host', HOST, '--port', str(args.port), '--context', str(context),
                 '--parallel', '1', '--prompt-cache-gib', '2' if cache else '0']
     command += ['--mtp-drafts', '1'] if mode == 'mtp' else ['--no-drafts']
     env = {k: v for k, v in os.environ.items() if not k.startswith(('TF_', 'TENSORFOLD_'))}
     if trace:
         env['TF_LANE_TRACE'] = str(trace)
-        if mode == 'mtp':
-            env['TF_X3_COPY_CAP'] = '0'  # Disable copied continuations in the diagnostic profile.
+    if mode == 'mtp' and (trace or getattr(args, 'mtp_only', False)):
+        env['TF_X3_COPY_CAP'] = '0'  # Keep the one-proposal comparison free of copied continuations.
     return command, dict(env, **REFERENCE_ENV)
 
 

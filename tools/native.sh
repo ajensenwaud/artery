@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-rev=9fe873d52b6966426df9cc197c1463ce79bc0123
+rev=ea4b16a53f07c0dd73359d3e87319e9beb49281e
 upstream=https://github.com/ashhart/TensorFold.git
 source=${TENSORFOLD:-../TensorFold}
 case "${1:-}" in
