@@ -1,0 +1,206 @@
+{
+  "machine": "Apple M5 Max",
+  "macos": "27.0.1",
+  "checkpoint": "ecc9af014a43f7fe9d2774f008dae816544dfce4",
+  "tensorfold": "ae383da624835d750abc82bdc3c37031de1b83e8",
+  "blood": "0.0.25",
+  "zig": "0.17.0",
+  "tuning_except_untuned": [
+    "TF_WO_SPLIT",
+    "TF_QWEN4_EXPERT_BLOCKS",
+    "TF_QWEN4_WIDE_PROMPT"
+  ],
+  "context": 8192,
+  "parallel": 2,
+  "cold_repetitions": 3,
+  "output_tokens": 96,
+  "layer0_matches": 17,
+  "layer0_traces": [
+    "rows=6 bytes=98304 hash=623c9b0c24725e5b",
+    "rows=1 bytes=16384 hash=44840a98d72a7432",
+    "rows=1 bytes=16384 hash=2d7944dc2afac5ea",
+    "rows=1 bytes=16384 hash=b196d710981bdd03",
+    "rows=1 bytes=16384 hash=68f8a19090c7b4bd",
+    "rows=1 bytes=16384 hash=5989b410505f49c6",
+    "rows=1 bytes=16384 hash=ccef479f8969f9e7",
+    "rows=1 bytes=16384 hash=7bfcc7ad40b61928",
+    "rows=1 bytes=16384 hash=e5918efd76002dba",
+    "rows=1 bytes=16384 hash=5cb8bb5b1514c47a",
+    "rows=1 bytes=16384 hash=2e799e0bb2da2326",
+    "rows=1 bytes=16384 hash=4debcbc924838aec",
+    "rows=1 bytes=16384 hash=93f7e31c7f9f8cc1",
+    "rows=1 bytes=16384 hash=704c5a97a2320347",
+    "rows=1 bytes=16384 hash=3aa5310a651894ba",
+    "rows=1 bytes=16384 hash=94697ca7956908d6",
+    "rows=1 bytes=16384 hash=5caefa11a8492faf"
+  ],
+  "quality_protocol": "zero-shot short reasoning v1",
+  "quality_settings": {
+    "model": "qwen4",
+    "temperature": 0,
+    "seed": 42,
+    "max_tokens": 512,
+    "stream": false,
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    },
+    "return_token_ids": true
+  },
+  "quality": {
+    "mmlu-pro": {
+      "scope": "subset",
+      "evaluated": 28,
+      "population": 12032,
+      "left_correct": 17,
+      "right_correct": 17,
+      "accuracy_delta": 0.0,
+      "changed_predictions": [],
+      "changed_tokens": [],
+      "invalid": 5,
+      "request_and_token_sha256": "ed59e7179dfc7afba6eb35dfe70e3abf8f4a6e3c74e7e42177932d186277e5bb"
+    },
+    "gsm8k": {
+      "scope": "subset",
+      "evaluated": 28,
+      "population": 1319,
+      "left_correct": 27,
+      "right_correct": 27,
+      "accuracy_delta": 0.0,
+      "changed_predictions": [],
+      "changed_tokens": [],
+      "invalid": 0,
+      "request_and_token_sha256": "3ab78135e6346c37342101032579cb43d2c932412261c1cdeb64801d9c820190"
+    }
+  },
+  "profile": [
+    "8 decode tokens, gpu 18.416 ms/token, host encode 1.475 ms/token, profiled wall 63.326 ms/token",
+    "embed             1.0 spans/token gpu    0.234 ms/token host    0.033 ms/token",
+    "ple               1.0 spans/token gpu    0.100 ms/token host    0.074 ms/token",
+    "hc_attention     80.0 spans/token gpu    2.240 ms/token host    0.331 ms/token",
+    "gdn              30.0 spans/token gpu    4.838 ms/token host    0.167 ms/token",
+    "qsa              10.0 spans/token gpu    1.592 ms/token host    0.179 ms/token",
+    "hc_mlp           80.0 spans/token gpu    2.241 ms/token host    0.328 ms/token",
+    "router           40.0 spans/token gpu    0.734 ms/token host    0.130 ms/token",
+    "shared_expert    40.0 spans/token gpu    0.005 ms/token host    0.005 ms/token",
+    "experts          40.0 spans/token gpu    5.221 ms/token host    0.210 ms/token",
+    "readout           1.0 spans/token gpu    0.038 ms/token host    0.005 ms/token",
+    "head              1.0 spans/token gpu    1.137 ms/token host    0.004 ms/token",
+    "draw              1.0 spans/token gpu    0.035 ms/token host    0.009 ms/token",
+    "16 decode tokens, gpu 32.987 ms/token, host encode 1.479 ms/token, profiled wall 76.782 ms/token",
+    "embed             1.0 spans/token gpu    0.248 ms/token host    0.039 ms/token",
+    "ple               1.0 spans/token gpu    0.172 ms/token host    0.077 ms/token",
+    "hc_attention     80.0 spans/token gpu    3.987 ms/token host    0.335 ms/token",
+    "gdn              30.0 spans/token gpu    8.916 ms/token host    0.166 ms/token",
+    "qsa              10.0 spans/token gpu    2.958 ms/token host    0.176 ms/token",
+    "hc_mlp           80.0 spans/token gpu    3.999 ms/token host    0.327 ms/token",
+    "router           40.0 spans/token gpu    1.287 ms/token host    0.128 ms/token",
+    "shared_expert    40.0 spans/token gpu    0.005 ms/token host    0.004 ms/token",
+    "experts          40.0 spans/token gpu    9.146 ms/token host    0.208 ms/token",
+    "readout           1.0 spans/token gpu    0.071 ms/token host    0.005 ms/token",
+    "head              1.0 spans/token gpu    2.130 ms/token host    0.004 ms/token",
+    "draw              1.0 spans/token gpu    0.066 ms/token host    0.010 ms/token"
+  ],
+  "token_parity": true,
+  "results": [
+    {
+      "label": "reference",
+      "mode": "plain",
+      "prompt_tokens": 529,
+      "median_ttft_s": 0.8475872500000001,
+      "median_prompt_ttft_tps": 624.1245370314383,
+      "median_prefill_tps": 624.5783070713838,
+      "median_decode_tps": 58.454502913539784,
+      "drafted": 0,
+      "accepted": 0,
+      "resumed_tokens": 264,
+      "pair_decode_overlap_s": 0.6746135420000012,
+      "pair_decode_tps": 79.12613272584576,
+      "speedup_vs_first_same_mode": {
+        "median_prompt_ttft_tps": 1.0,
+        "median_prefill_tps": 1.0,
+        "median_decode_tps": 1.0,
+        "pair_decode_tps": 1.0
+      }
+    },
+    {
+      "label": "bloodflow",
+      "mode": "plain",
+      "prompt_tokens": 529,
+      "median_ttft_s": 0.9297011670000002,
+      "median_prompt_ttft_tps": 569.0000386973807,
+      "median_prefill_tps": 569.3747427837491,
+      "median_decode_tps": 56.975718384612605,
+      "drafted": 0,
+      "accepted": 0,
+      "resumed_tokens": 264,
+      "pair_decode_overlap_s": 0.7371712499999994,
+      "pair_decode_tps": 72.68093238785694,
+      "speedup_vs_first_same_mode": {
+        "median_prompt_ttft_tps": 0.9116770851595586,
+        "median_prefill_tps": 0.9116146627850693,
+        "median_decode_tps": 0.9747019569884213,
+        "pair_decode_tps": 0.9185452376357127
+      }
+    },
+    {
+      "label": "reference",
+      "mode": "mtp",
+      "prompt_tokens": 529,
+      "median_ttft_s": 0.9548217080000003,
+      "median_prompt_ttft_tps": 554.0301352260414,
+      "median_prefill_tps": 554.3821558271889,
+      "median_decode_tps": 71.38534212924685,
+      "drafted": 288,
+      "accepted": 177,
+      "resumed_tokens": 264,
+      "pair_decode_overlap_s": 1.201279167000001,
+      "pair_decode_tps": 45.783296848205616,
+      "speedup_vs_first_same_mode": {
+        "median_prompt_ttft_tps": 1.0,
+        "median_prefill_tps": 1.0,
+        "median_decode_tps": 1.0,
+        "pair_decode_tps": 1.0
+      }
+    },
+    {
+      "label": "bloodflow",
+      "mode": "mtp",
+      "prompt_tokens": 529,
+      "median_ttft_s": 0.9144588340000004,
+      "median_prompt_ttft_tps": 578.4842141948183,
+      "median_prefill_tps": 578.8431466499517,
+      "median_decode_tps": 76.26751085691905,
+      "drafted": 288,
+      "accepted": 177,
+      "resumed_tokens": 264,
+      "pair_decode_overlap_s": 1.363429374999999,
+      "pair_decode_tps": 40.688872454740796,
+      "speedup_vs_first_same_mode": {
+        "median_prompt_ttft_tps": 1.0441385358195359,
+        "median_prefill_tps": 1.0441229764804836,
+        "median_decode_tps": 1.0683917535736227,
+        "pair_decode_tps": 0.8887274455058278
+      }
+    },
+    {
+      "label": "untuned",
+      "mode": "plain",
+      "prompt_tokens": 529,
+      "median_ttft_s": 4.025652874999999,
+      "median_prompt_ttft_tps": 131.40725651860885,
+      "median_prefill_tps": 131.42776327027553,
+      "median_decode_tps": 23.083381051825103,
+      "drafted": 0,
+      "accepted": 0,
+      "resumed_tokens": 264,
+      "pair_decode_overlap_s": 1.7513468329999995,
+      "pair_decode_tps": 32.607788133526235,
+      "speedup_vs_first_same_mode": {
+        "median_prompt_ttft_tps": 0.21054653153620465,
+        "median_prefill_tps": 0.2104263977507219,
+        "median_decode_tps": 0.394894831044373,
+        "pair_decode_tps": 0.4120988478800661
+      }
+    }
+  ]
+}
