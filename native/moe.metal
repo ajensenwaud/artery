@@ -35,13 +35,16 @@ kernel void moe_route(device const float *logits [[buffer(0)]],
     float e = precise::exp(value - simd_broadcast_first(value));
     float sum = 0;
     for (ushort i = 0; i < 8; i++) sum += simd_shuffle(e, i);
+    // The target stores BF16 weights. The embedded draft retains FP32.
+    bool draft = args[1] != 0;
     if (lane < 8) {
         picks[row * 8 + lane] = expert;
-        weights[row * 8 + lane] = moe_round(e / sum);
+        weights[row * 8 + lane] = draft ? e / sum : moe_round(e / sum);
     }
     if (lane == 0) {
         picks[args[0] + row] = 256;
-        weights[args[0] + row] = moe_round(1.0f / (1.0f + precise::exp(-shared[row])));
+        float sigmoid = 1.0f / (1.0f + precise::exp(-shared[row]));
+        weights[args[0] + row] = draft ? sigmoid : moe_round(sigmoid);
     }
 }
 
@@ -50,12 +53,19 @@ kernel void moe_mix(device const float *out [[buffer(0)]],
                     device float *y [[buffer(2)]],
                     constant uint *args [[buffer(30)]],
                     uint2 p [[thread_position_in_grid]]) {
+    uint shared = args[0] + p.y;
+    float extra = out[shared * 2048 + p.x] * weights[shared];
+    if (args[1]) {
+        // mtp_host.combine starts with the shared expert and rounds only once.
+        for (uint slot = p.y * 8; slot < (p.y + 1) * 8; slot++)
+            extra += out[slot * 2048 + p.x] * weights[slot];
+        y[p.y * 2048 + p.x] = moe_round(extra);
+        return;
+    }
     float sum = 0;
     for (uint slot = p.y * 8; slot < (p.y + 1) * 8; slot++)
         sum += moe_round(out[slot * 2048 + p.x] * weights[slot]);
-    uint shared = args[0] + p.y;
-    float extra = moe_round(out[shared * 2048 + p.x] * weights[shared]);
-    y[p.y * 2048 + p.x] = moe_round(moe_round(sum) + extra);
+    y[p.y * 2048 + p.x] = moe_round(moe_round(sum) + moe_round(extra));
 }
 
 // The loader validates the file's section bounds, rates and descriptor order.
@@ -215,47 +225,49 @@ kernel void moe_finish(device const uchar *file [[buffer(0)]],
 
 // MTP has stacked BF16 experts, with all 512 gate rows before the up rows.
 inline float moe_draft_act(float gate, float up) {
-    return moe_round(moe_round(gate / (1.0f + precise::exp(-gate))) * up);
+    float e = fast::exp(-abs(gate));
+    float silu = (gate < 0 ? gate * e : gate) / (1.0f + e);
+    return moe_round(moe_round(silu) * up);
 }
 
-kernel void moe_draft_gate(device const bfloat4 *gu [[buffer(0)]],
-                           device const float4 *x [[buffer(1)]],
+// Match the BF16 projection: two terms per lane, then one XOR tree per 64.
+inline float moe_draft_dot(device const bfloat *w, device const float *x, uint width, uint lane) {
+    float total = 0;
+    for (uint i = lane; i < width; i += 64) {
+        float partial = fma(x[i + 32], float(w[i + 32]), x[i] * float(w[i]));
+        for (ushort offset = 16; offset; offset >>= 1)
+            partial += simd_shuffle_xor(partial, offset);
+        total += partial;
+    }
+    return moe_round(total);
+}
+
+kernel void moe_draft_gate(device const bfloat *gu [[buffer(0)]],
+                           device const float *x [[buffer(1)]],
                            device const uint *picks [[buffer(2)]],
                            device float *act [[buffer(3)]],
                            uint2 g [[threadgroup_position_in_grid]],
                            uint lane [[thread_index_in_simdgroup]],
                            uint simd [[simdgroup_index_in_threadgroup]]) {
     uint col = g.x * 4 + simd;
-    gu += (picks[g.y] * 1024 + col) * 512;
-    x += (g.y / 8) * 512;
-    float gate = 0, up = 0;
-    for (uint j = lane; j < 512; j += 32) {
-        float4 v = x[j];
-        gate += dot(v, float4(gu[j]));
-        up += dot(v, float4(gu[j + 512 * 512]));
-    }
-    gate = moe_round(simd_sum(gate));
-    up = moe_round(simd_sum(up));
+    gu += (picks[g.y] * 1024 + col) * 2048;
+    x += (g.y / 8) * 2048;
+    float gate = moe_draft_dot(gu, x, 2048, lane);
+    float up = moe_draft_dot(gu + 512 * 2048, x, 2048, lane);
     if (lane == 0) act[g.y * 512 + col] = moe_draft_act(gate, up);
 }
 
-kernel void moe_draft_down(device const bfloat4 *down [[buffer(0)]],
-                           device const float4 *act [[buffer(1)]],
+kernel void moe_draft_down(device const bfloat *down [[buffer(0)]],
+                           device const float *act [[buffer(1)]],
                            device const uint *picks [[buffer(2)]],
                            device float *out [[buffer(3)]],
                            uint2 g [[threadgroup_position_in_grid]],
                            uint lane [[thread_index_in_simdgroup]],
                            uint simd [[simdgroup_index_in_threadgroup]]) {
     uint col = g.x * 4 + simd;
-    down += (picks[g.y] * 2048 + col) * 128;
-    act += g.y * 128;
-    float sum = 0;
-    for (uint j = lane; j < 128; j += 32) {
-        float4 terms = act[j] * float4(down[j]);
-        sum = sum + terms.x + terms.y + terms.z + terms.w;
-    }
-    sum = simd_sum(sum);
-    if (lane == 0) out[g.y * 2048 + col] = moe_round(sum);
+    down += (picks[g.y] * 2048 + col) * 512;
+    float sum = moe_draft_dot(down, act + g.y * 512, 512, lane);
+    if (lane == 0) out[g.y * 2048 + col] = sum;
 }
 
 kernel void moe_draft_shared(device const float *gate [[buffer(0)]],
@@ -263,7 +275,5 @@ kernel void moe_draft_shared(device const float *gate [[buffer(0)]],
                              device float *act [[buffer(2)]],
                              uint2 p [[thread_position_in_grid]]) {
     uint i = p.y * 512 + p.x;
-    float v = gate[i], e = precise::exp(-abs(v));
-    float silu = (v < 0 ? v * e : v) / (1.0f + e);
-    act[i] = moe_round(moe_round(silu) * up[i]);
+    act[i] = moe_draft_act(gate[i], up[i]);
 }

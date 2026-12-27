@@ -34,7 +34,8 @@ def startup(log, label, mode, args):
                 and 'lossless:' in ready and ('prompt cache' in ready) == (not args.no_prompt_cache),
                 f'unexpected native context, lanes, prompt window or cache: {log}')
     else:
-        flags = f'mtp: {mode == "mtp"}; prompt rows: 16; cache: {not args.no_prompt_cache}'.lower()
+        flags = (f'mtp: {mode == "mtp"}; prompt rows: 16; cache: {not args.no_prompt_cache}; '
+                 f'reply cache: {args.reply_cache}').lower()
         require(f'serving qwen4 at {args.base}/v1; context: 8192; {flags}' in text, f'unexpected Bloodflow flags: {log}')
     source = speed.draft_source(SimpleNamespace(label=label, mode=mode, model='qwen4', base=args.base, server_log=log))
     require(source in (('MTP', 'MTP + copies') if mode == 'mtp' else ('off',)), f'wrong draft source: {source}')
@@ -143,10 +144,11 @@ def main():
     report = dict(schema='bloodflow-native-parity-1', metadata=dict(meta, checkpoint=args.model.name),
                   context=8192, lanes=1, prompt_window=16, profiles={})
     mismatches = 0
-    for mode, cache in [('plain', False), ('mtp', False), ('plain', True)]:
-        name = 'cache' if cache else mode
+    for name, mode, cache in [('plain', 'plain', False), ('mtp', 'mtp', False),
+                              ('cache', 'plain', True), ('mtp-cache', 'mtp', True)]:
         prompts = cases(cache, args.sparse)
         args.no_prompt_cache = not cache
+        args.reply_cache = cache
         args.row_trace = (args.output / f'reference-{name}.jsonl').resolve()
         sources, results = {}, {}
         for label in args.labels:

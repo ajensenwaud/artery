@@ -44,7 +44,8 @@ pub fn moe(p: MoePlan, mut a: Arena, x: Buf, y: Buf, rows: u64)
     project(p.gate, x, logits, rows)?
     project(p.shared_expert_gate, x, shared, rows)?
     let routed = (rows * 8).to_u32()
-    dispatch(K_MOE_ROUTE, [logits, shared, picks, weights], [routed], rows, 1, 32)?
+    let route = [routed, if p.experts is .Draft { 1u32 } else { 0u32 }]
+    dispatch(K_MOE_ROUTE, [logits, shared, picks, weights], route, rows, 1, 32)?
 
     let act = scratch(mut a, rows * 9 * 512)?
     let out = scratch(mut a, rows * 9 * 2048)?
@@ -72,5 +73,5 @@ pub fn moe(p: MoePlan, mut a: Arena, x: Buf, y: Buf, rows: u64)
             dispatch(K_MOE_FINISH, [packed, picks, partials, out], [routed, 1], 16, rows * 9, 32)?
         },
     }
-    dispatch(K_MOE_MIX, [out, weights, y], [routed], 16, rows, 128)?
+    dispatch(K_MOE_MIX, [out, weights, y], route, 16, rows, 128)?
 }

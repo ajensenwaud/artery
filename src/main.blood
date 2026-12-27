@@ -93,6 +93,24 @@ priv fn check_generation(mut e: Engine, t: Tokenizer)
     if draft.drafted == 0 || !std.slice.eq(plain.tokens, draft.tokens) {
         fail GpuError { reason: "MTP disagrees with greedy decode" }
     }
+    reset(mut e)
+    e.reply_cache = true
+    let seed = generate(mut e, ids, 1, true)?
+    let next = ids.slice(0, ids.len())
+    next.push(seed.tokens[0])
+    for _ in 0..2 {
+        let resumed = generate(mut e, next, 4, true)?
+        check_budget(e)?
+        if resumed.cached != ids.len() || !std.slice.eq(resumed.tokens, plain.tokens[1..5]) {
+            fail GpuError { reason: "reply replay lost the shared prefix or changed the greedy result" }
+        }
+    }
+    for token in plain.tokens[1..5] { next.push(token) }
+    let turn = generate(mut e, next, 3, true)?
+    check_budget(e)?
+    if turn.cached != next.len() - 1 || !std.slice.eq(turn.tokens, plain.tokens[5..8]) {
+        fail GpuError { reason: "reply continuation did not resume from the last consumed row" }
+    }
     std.sys.Stdio.write_out("Greedy, cached, serial and MTP agree: ${std.json.encode(plain.tokens)}\n")?
     std.sys.Stdio.write_out("Drafts accepted: ${draft.accepted}/${draft.drafted}\n")?
 }
@@ -112,12 +130,13 @@ priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, 
     let trace = mode == "serve" && n >= 4 && args[n - 1] == "--trace-rows"
     let serve_args = if trace { n - 1 } else { n }
     let no_cache = mode == "serve" && serve_args >= 4 && args[serve_args - 1] == "--no-prompt-cache"
-    if no_cache { serve_args -= 1 }
+    let reply_cache = mode == "serve" && serve_args >= 4 && args[serve_args - 1] == "--reply-cache"
+    if no_cache || reply_cache { serve_args -= 1 }
     let server = mode == "serve" && (serve_args == 3 || (serve_args == 4 && args[3] == "mtp"))
     let generate_text = (mode == "generate" || mode == "profile" || mode == "host" || mode == "chat") &&
         (n == 4 || (n == 5 && args[4] == "mtp"))
     if !check && !tokenize && !server && !generate_text {
-        std.sys.Stdio.eprintln("usage: bloodflow check MODEL | tokenize MODEL TEXT | serve MODEL PORT [mtp] [--no-prompt-cache] [--trace-rows] | {generate|chat|profile|host} MODEL TEXT TOKENS [mtp]")
+        std.sys.Stdio.eprintln("usage: bloodflow check MODEL | tokenize MODEL TEXT | serve MODEL PORT [mtp] [--no-prompt-cache|--reply-cache] [--trace-rows] | {generate|chat|profile|host} MODEL TEXT TOKENS [mtp]")
         return 2
     }
     let dir = args[1]
@@ -141,6 +160,7 @@ priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, 
         check_generation(mut e, t)?
     } else if server {
         e.trace_rows = trace
+        e.reply_cache = reply_cache
         serve(mut e, t, number(args[2], 65535)?.to_u16())?
     } else {
         let ids = if mode == "chat" {

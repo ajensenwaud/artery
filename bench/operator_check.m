@@ -154,6 +154,89 @@ static void grid(id<MTLCommandBuffer> cmd, Pipeline p, NSArray<Buffer> *args, in
     [enc endEncoding];
 }
 
+// At 176 past tokens some SIMD groups already process two keys. A fused
+// rescale-add can change the denominator even when every vector still matches.
+static void attention(id<MTLCommandQueue> queue, id<MTLLibrary> stock, id<MTLLibrary> blood) {
+    enum { Start = 176, Rows = 16, Heads = 16, Parts = 16, Width = 256,
+           Slots = Rows * Heads * Parts, Capacity = Start + Rows, Cells = Capacity * 2 * Width };
+    Buffer q = buffer(Rows * Heads * Width * 2), qg = buffer(q.length * 4);
+    Buffer k = buffer(Cells * 2), v = buffer(Cells * 2), tmp = buffer(Cells * 4);
+    uint32_t seed = 123;
+    for (int i = 0; i < Rows * Heads; ++i)
+        fill(&seed, (uint16_t *)q.contents + i * Width, (float *)qg.contents + i * Width * 2, Width, 1, 0);
+    fill(&seed, k.contents, tmp.contents, Cells, 1, 0);
+    fill(&seed, v.contents, tmp.contents, Cells, 0, 0);
+    Buffer ids = buffer(Rows * 2051 * 4), keys = buffer(Rows * 4), sparse = buffer(Rows * 4);
+    for (int i = 0; i < Rows; ++i) ((int *)keys.contents)[i] = Start + i + 1;
+    memset(sparse.contents, 0, sparse.length);
+    Buffer out = buffer(Slots * Width * 4), stats = buffer(Slots * 2 * 4);
+    Buffer actual = buffer(out.length + stats.length);
+    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+    id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+    [enc setComputePipelineState:pipeline(stock, @"qwen4_attn_parts")];
+    int shape[] = {1, 2, Capacity, Width}, stride[] = {Rows, 2051};
+    float scale = 0.0625f;
+    [enc setBuffer:q offset:0 atIndex:0];
+    [enc setBuffer:k offset:0 atIndex:1];
+    [enc setBytes:shape length:sizeof shape atIndex:2];
+    [enc setBuffer:v offset:0 atIndex:3];
+    [enc setBuffer:ids offset:0 atIndex:4];
+    [enc setBytes:stride length:sizeof stride atIndex:5];
+    [enc setBuffer:keys offset:0 atIndex:6];
+    [enc setBuffer:sparse offset:0 atIndex:7];
+    [enc setBytes:&scale length:sizeof scale atIndex:8];
+    [enc setBuffer:out offset:0 atIndex:9];
+    [enc setBuffer:stats offset:0 atIndex:10];
+    [enc dispatchThreadgroups:MTLSizeMake(Heads, Rows, Parts) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+    [enc endEncoding];
+    uint32_t args[] = {Start, Parts};
+    grid(cmd, pipeline(blood, @"indexed_part"), @[qg, k, v, ids, actual], 30, args, sizeof args, Heads * Parts, Rows, 256);
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    if (cmd.status != MTLCommandBufferStatusCompleted) fail(@"Attention parts", cmd.error);
+    for (int i = 0; i < Slots; ++i) {
+        const float *part = (float *)actual.contents + i * (Width + 2);
+        if (memcmp(part, (float *)out.contents + i * Width, Width * 4) ||
+            memcmp(part + Width, (float *)stats.contents + i * 2, 2 * 4)) {
+            fprintf(stderr, "Attention partition %d differs\n", i);
+            exit(1);
+        }
+    }
+    printf("Attention start=%d rows=%d: vectors, maxima and denominators match bitwise\n", Start, Rows);
+}
+
+static Buffer fixture(NSString *path, NSString *name, size_t bytes) {
+    NSData *data = [NSData dataWithContentsOfFile:[path stringByAppendingPathComponent:name]];
+    if (data.length != bytes) fail(name, nil);
+    Buffer b = buffer(bytes);
+    memcpy(b.contents, data.bytes, bytes);
+    return b;
+}
+
+static void draft(id<MTLCommandQueue> queue, NSString *path, id<MTLLibrary> blood) {
+    Buffer inputs = fixture(path, @"draft.inputs", (257 + 9 * D) * 2);
+    Buffer logits = buffer(256 * 4), gate = buffer(4), experts = buffer(9 * D * 4);
+    const uint16_t *src = inputs.contents;
+    for (Buffer dest in @[logits, gate, experts])
+        for (size_t i = 0; i < dest.length / 4; ++i) ((uint32_t *)dest.contents)[i] = (uint32_t)*src++ << 16;
+    Buffer picks = buffer(9 * 4), weights = buffer(9 * 4), y = buffer(D * 4);
+    uint32_t args[] = {8, 1};
+    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+    grid(cmd, pipeline(blood, @"moe_route"), @[logits, gate, picks, weights], 30, args, sizeof args, 1, 1, 32);
+    grid(cmd, pipeline(blood, @"moe_mix"), @[experts, weights, y], 30, args, sizeof args, 16, 1, 128);
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    if (cmd.status != MTLCommandBufferStatusCompleted) fail(@"Draft experts", cmd.error);
+    Buffer ids = fixture(path, @"draft.picks", 8 * 4), scores = fixture(path, @"draft.weights", 8 * 4);
+    if (memcmp(picks.contents, ids.contents, ids.length)) fail(@"Draft picks differ", nil);
+    for (int i = 0; i < 8; ++i) {
+        float diff = ((float *)weights.contents)[i] - ((float *)scores.contents)[i];
+        if (!(fabsf(diff) <= 1e-7f)) fail(@"Draft FP32 weights differ", nil);
+    }
+    compare("Draft mix", 1, fixture(path, @"draft.output", D * 2), y);
+    printf("MTP: picks and final BF16 mix match bitwise, FP32 weights within 1e-7\n");
+}
+
 // Check a live recurrence, including the speculative pair's rollback frame.
 static void recurrence(id<MTLCommandQueue> queue, id<MTLLibrary> stock, id<MTLLibrary> blood, uint32_t rows) {
     enum { C = 8192, V = 4096, Heads = 32, PW = C + V + 2 * Heads, S = V * 128 };
@@ -267,6 +350,8 @@ int main(int argc, char **argv) {
         recurrence(queue, stock, blood, 1);
         recurrence(queue, stock, blood, 2);
         recurrence(queue, load(path, @"split.metal", options), blood, 16);
+        attention(queue, load(path, @"attention.metal", options), blood);
+        draft(queue, path, blood);
     }
     return 0;
 }

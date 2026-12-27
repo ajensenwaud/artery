@@ -202,7 +202,9 @@ kernel void indexed_part(device const float4 *qg [[buffer(0)]], device const bfl
     if (!t) {
         float total = 0;
         for (uint i = 0; i < 8; ++i) {
-            if (peaks[i] != -INFINITY) total += sums[i] * fast::exp(peaks[i] - top);
+            // Round the scaled denominator before adding it. A guarded +=
+            // contracts to an FMA and can flip the final BF16 attention value.
+            total += peaks[i] == -INFINITY ? 0.0f : sums[i] * fast::exp(peaks[i] - top);
         }
         partial[256] = top;
         partial[257] = total;

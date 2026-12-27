@@ -9,6 +9,17 @@ priv const DELTA_BYTES: u64 = 32 * 128 * 128 * 4
 priv const TAIL_BYTES: u64 = 9 * 8192 * 2
 priv const BLOCK_BYTES: u64 = CONV_BYTES + DELTA_BYTES
 priv const FRAME_BYTES: u64 = 30 * BLOCK_BYTES + TAIL_BYTES
+priv const REPLY_BYTES: u64 = 512 * 1024 * 1024
+
+@derive(Copy)
+priv struct ReplyMark { at: u64, snapshot: Buf }
+
+// The marks share one causal KV timeline and its token key. Only the first
+// `kept` entries are live; recycle the rest rather than leaking Metal buffers.
+priv struct ReplyCache {
+    marks: Vec<ReplyMark>
+    kept: u64 = 0
+}
 
 // KV entries are causal: an uncommitted suffix can simply be overwritten.
 // Recurrences are not. Each live convolution and delta image has a neighbour
@@ -24,6 +35,8 @@ pub struct Engine {
     pub cache_enabled: bool = true
     pub checkpoint: Option<Buf>
     pub saved: Vec<u32>
+    reply_cache: bool = false
+    replies: ReplyCache
     pub window: u64
     pub profiling: bool
     pub times: Vec<u64>
@@ -49,11 +62,15 @@ priv fn new_engine_with_cache(move w: Weights, capacity: u64, mtp: bool, cache_e
         recurrent: allocate(size)?, cache_enabled,
         checkpoint: if cache_enabled { .Some(allocate(size + WIDE_BYTES + 4)?) } else { .None },
         features: allocate((WINDOW + 1) * WIDE_BYTES)?, picks: allocate(WINDOW * 4)?,
-        saved: [], filled: [], committed: [], window: PREFILL_WINDOW, profiling: false, times: Vec.filled<u64>(7, 0),
+        saved: [], replies: ReplyCache { marks: [] }, filled: [], committed: [],
+        window: PREFILL_WINDOW, profiling: false, times: Vec.filled<u64>(7, 0),
     }
 }
 
-pub fn reset(mut e: Engine) { e.saved.clear() }
+pub fn reset(mut e: Engine) {
+    e.saved.clear()
+    e.replies.kept = 0
+}
 
 priv fn delta_view(e: Engine, layer: u64, conv: bool, verify: bool) -> Buf fails { GpuError } {
     let index = layer - layer / 4
@@ -84,6 +101,50 @@ priv fn matches_prefix(enabled: bool, saved: [u32], prompt: [u32]) -> bool {
     if !enabled || saved.len() == 0 || saved.len() > prompt.len() { return false }
     for i in 0..saved.len() { if saved[i] != prompt[i] { return false } }
     true
+}
+
+// Qwen4 leaves at least one prompt row to run. A rewind invalidates every
+// later mark, even when the new suffix happens to start with the same tokens.
+priv fn rewind_replies(mut cache: ReplyCache, saved: [u32], prompt: [u32]) -> Option<ReplyMark> {
+    while cache.kept > 0 {
+        let mark = cache.marks[cache.kept - 1]
+        if mark.at < prompt.len() && matches_prefix(true, saved[..mark.at], prompt) { return .Some(mark) }
+        cache.kept -= 1
+    }
+    .None
+}
+
+priv fn restore_reply(mut e: Engine, prompt: [u32]) -> u64 needs { Metal } fails { GpuError } {
+    let .Some(mark) = rewind_replies(mut e.replies, e.saved, prompt) else {
+        clear_buffer(e.recurrent)?
+        return 0
+    }
+    copy_buffer(slice(mark.snapshot, 0, e.recurrent.size)?, e.recurrent)?
+    mark.at
+}
+
+// Retain the deepest ancestors when full. Rotate handles, never KV data.
+priv fn evict_oldest(mut cache: ReplyCache) {
+    let oldest = cache.marks[0]
+    for i in 1..cache.kept { cache.marks[i - 1] = cache.marks[i] }
+    cache.kept -= 1
+    cache.marks[cache.kept] = oldest
+}
+
+priv fn save_reply(mut e: Engine, tokens: [u32]) needs { Metal } fails { GpuError } {
+    let .Some(first) = e.checkpoint else { fail GpuError { reason: "missing reply checkpoint" } }
+    if e.replies.kept == REPLY_BYTES / first.size { evict_oldest(mut e.replies) }
+    let index = e.replies.kept
+    if index == e.replies.marks.len() {
+        let snapshot = if index == 0 { first } else { allocate(e.recurrent.size)? }
+        e.replies.marks.push(ReplyMark { at: 0, snapshot })
+    }
+    let buffer = e.replies.marks[index].snapshot
+    copy_buffer(e.recurrent, slice(buffer, 0, e.recurrent.size)?)?
+    e.replies.marks[index].at = tokens.len()
+    e.replies.kept += 1
+    e.saved.clear()
+    for token in tokens { e.saved.push(token) }
 }
 
 pub fn restore(e: Engine, prompt: [u32]) -> u64 needs { Metal } fails { GpuError } {
@@ -126,4 +187,31 @@ test "prefix reuse requires a complete match of the saved token sequence" {
     assert !matches_prefix(true, [], [2])
     assert !matches_prefix(false, [2,3], [2,3])
     assert !matches_prefix(false, [2,3], [2,3,4])
+}
+
+test "reply replay keeps the longest strict ancestor and discards overwritten KV" {
+    let short = ReplyMark { at: 2, snapshot: Buf { id: 1, offset: 0, size: 4 } }
+    let long = ReplyMark { at: 5, snapshot: Buf { id: 2, offset: 0, size: 4 } }
+    let cache = ReplyCache { marks: [short, long], kept: 2 }
+    let saved: [u32; 5] = [2, 3, 4, 5, 6]
+    let .Some(full) = rewind_replies(mut cache, saved, [2,3,4,5,6,7]) else { assert false; return }
+    assert full.at == 5 && cache.kept == 2
+    let .Some(replay) = rewind_replies(mut cache, saved, [2,3,4,5]) else { assert false; return }
+    assert replay.at == 2 && cache.kept == 1
+    let .Some(again) = rewind_replies(mut cache, saved, [2,3,4,5,6,7]) else { assert false; return }
+    assert again.at == 2
+    assert rewind_replies(mut cache, saved, [2,3]).is_none()
+    assert cache.kept == 0
+}
+
+test "reply forks drop divergent descendants and recycle only the oldest live buffer" {
+    let first = ReplyMark { at: 1, snapshot: Buf { id: 1, offset: 0, size: 4 } }
+    let second = ReplyMark { at: 2, snapshot: Buf { id: 2, offset: 0, size: 4 } }
+    let third = ReplyMark { at: 3, snapshot: Buf { id: 3, offset: 0, size: 4 } }
+    let cache = ReplyCache { marks: [first, second, third], kept: 3 }
+    evict_oldest(mut cache)
+    assert cache.kept == 2 && cache.marks[2].snapshot.id == 1
+    let .Some(hit) = rewind_replies(mut cache, [1,2,3], [1,2,9,4]) else { assert false; return }
+    assert hit.snapshot.id == 2 && cache.kept == 1
+    assert rewind_replies(mut cache, [1,2,3], [1,8,9]).is_none()
 }

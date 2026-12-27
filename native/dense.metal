@@ -171,15 +171,17 @@ kernel void dense_norm(device const float *h [[buffer(0)]], device const bfloat 
     uint width = grid.x * 2048, row = group.y * width, start = group.x * 2048;
     float inv;
     if (threads == 32) {
-        // Before MTP's FCs, every stream uses the same serial, full-row RMS.
+        // MTP's host norm sums the full row in order. Parallelise the loads,
+        // not the additions: a reduction tree changes the BF16 result.
         float total = 0;
-        if (tid == 0) {
-            for (uint i = 0; i < width; ++i) {
-                float v = h[row + i];
-                total += v * v;
-            }
+        for (uint i = 0; i < width; i += 32) {
+            float v = h[row + i + tid];
+            float square = v * v;
+            #pragma unroll
+            for (ushort lane = 0; lane < 32; ++lane)
+                total += simd_shuffle(square, lane);
         }
-        inv = 1.0f / precise::sqrt(simd_broadcast_first(total) / float(width) + 1.0e-6f);
+        inv = 1.0f / precise::sqrt(total / float(width) + 1.0e-6f);
     } else {
         uint simd = tid / 32, lane = tid % 32;
         float block = 0;

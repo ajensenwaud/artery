@@ -303,7 +303,8 @@ pub const Layer = struct {
         try project(&p.gate, x, logits, rows);
         try project(&p.shared_expert_gate, x, shared, rows);
         const routed: u32 = @intCast(rows * 8);
-        try dispatch(.moe_route, &.{ logits, shared, picks, scores }, &.{routed}, rows, 1, 32);
+        const route = [_]u32{ routed, @intFromBool(p.experts == .draft) };
+        try dispatch(.moe_route, &.{ logits, shared, picks, scores }, &route, rows, 1, 32);
 
         // Shared slots follow all routed slots, so both paths use the same reduction.
         const act = try a.scratch(rows * 9 * 512);
@@ -330,7 +331,7 @@ pub const Layer = struct {
                 try dispatch(.moe_finish, &.{ file, picks, partials, out }, &.{ routed, 1 }, 16, rows * 9, 32);
             },
         }
-        try dispatch(.moe_mix, &.{ out, scores, y }, &.{routed}, 16, rows, 128);
+        try dispatch(.moe_mix, &.{ out, scores, y }, &route, 16, rows, 128);
     }
 };
 

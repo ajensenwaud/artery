@@ -17,6 +17,16 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(env['TF_LANE_TRACE'], 'test.jsonl')
         cmd, _ = run.launch('bloodflow', 'mtp', args)
         self.assertEqual(cmd[-3:], ['mtp', '--no-prompt-cache', '--trace-rows'])
+        args.no_prompt_cache = False
+        args.reply_cache = True
+        cmd, _ = run.launch('bloodflow', 'plain', args)
+        self.assertEqual(cmd[-2:], ['--reply-cache', '--trace-rows'])
+        cmd, _ = run.launch('reference', 'plain', args)
+        self.assertEqual(cmd[cmd.index('--prompt-cache-gib') + 1], '2')
+        self.assertNotIn('--reply-cache', cmd)
+        args.reply_cache = False
+        cmd, _ = run.launch('bloodflow', 'plain', args)
+        self.assertNotIn('--reply-cache', cmd)
 
     def test_startup(self):
         log = Mock()
@@ -29,6 +39,16 @@ class ParityTest(unittest.TestCase):
         args.no_prompt_cache = False
         with self.assertRaises(ValueError):
             parity.startup(log, 'reference', 'mtp', args)
+
+    def test_reply_cache_startup(self):
+        args = SimpleNamespace(base='http://127.0.0.1:18427', no_prompt_cache=False, reply_cache=True)
+        log = Mock()
+        flags = f'serving qwen4 at {args.base}/v1; context: 8192; mtp: true; prompt rows: 16; cache: true'
+        log.read_text.return_value = flags + '; reply cache: false'
+        with self.assertRaises(ValueError):
+            parity.startup(log, 'bloodflow', 'mtp', args)
+        log.read_text.return_value = flags + '; reply cache: true'
+        self.assertEqual(parity.startup(log, 'bloodflow', 'mtp', args), 'MTP')
 
     def test_rows(self):
         def event(kind, a, b):

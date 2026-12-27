@@ -39,7 +39,7 @@ priv fn submit_step(mut e: Engine) needs { Metal } fails { GpuError } {
     e.stats.submit_ns += Metal.time() - start
 }
 
-priv fn prefill(mut e: Engine, prompt: [u32], cached: u64) needs { Metal } fails { GpuError } {
+priv fn prefill(mut e: Engine, prompt: [u32], cached: u64, shift: u64) needs { Metal } fails { GpuError } {
     let pos = cached
     while pos < prompt.len() {
         let end = text_prefill_end(pos, prompt.len(), e.window)
@@ -48,14 +48,14 @@ priv fn prefill(mut e: Engine, prompt: [u32], cached: u64) needs { Metal } fails
         forward(mut e, prompt[..pos], prompt[pos..end], if finish { 1 } else { 0 }, false)?
         if e.mtp {
             // Slot zero carries the previous window's last hidden row.
-            let skip = if pos == 0 { 1u64 } else { 0u64 }
+            let skip = if pos == shift { 1u64 } else { 0u64 }
             if n > skip {
                 let hidden = slice(e.features, skip * WIDE_BYTES, (n - skip) * WIDE_BYTES)?
-                draft_pass(mut e, hidden, prompt[pos + skip..end], pos + skip - 1, false)?
+                draft_pass(mut e, hidden, prompt[pos + skip..end], pos + skip - 1 - shift, false)?
             }
             copy_buffer(slice(e.features, n * WIDE_BYTES, WIDE_BYTES)?, slice(e.features, 0, WIDE_BYTES)?)?
         }
-        if finish { save_prefix(mut e, prompt)? }
+        if finish && !e.reply_cache { save_prefix(mut e, prompt)? }
         submit()?
         if e.trace_rows { e.filled.push(n.to_u32()) }
         pos = end
@@ -80,17 +80,21 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
     for id in prompt { if id >= 248320 { fail GpuError { reason: "invalid prompt token" } } }
     errdefer { discard(); reset(mut e) }
     let start = Metal.phase(1)
-    let cached = restore(e, prompt)?
-    // When replay starts before the old checkpoint, later KV writes invalidate it.
+    let keep_reply = e.cache_enabled && e.reply_cache
+    let cached = if keep_reply { restore_reply(mut e, prompt)? } else { restore(e, prompt)? }
     if cached == 0 { reset(mut e) }
-    prefill(mut e, prompt, cached)?
+    // Stock reply snapshots carry no MTP head. Its first fresh target row
+    // starts an empty draft cache at position zero, not at the target offset.
+    let shift = if keep_reply { cached } else { 0u64 }
+    prefill(mut e, prompt, cached, shift)?
     let first = picks(e, false)?[0]
     let split = Metal.phase(2)
     let history = Vec.with_capacity<u32>(prompt.len() + limit)
     for token in prompt { history.push(token) }
+    let consumed = prompt.len()
     let stopped = eos(first, ignore_eos)
+    history.push(first)
     if !stopped {
-        history.push(first)
         if e.trace_rows { e.committed.push(1) }
         if !emit(first) { fail GpuError { reason: "output interrupted" } }
     }
@@ -109,7 +113,7 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
         let proposed = 0u32
         if pair {
             let tapped = slice(e.features, feature_start * WIDE_BYTES, fresh * WIDE_BYTES)?
-            draft_pass(mut e, tapped, history[history.len() - fresh..], pos - fresh, true)?
+            draft_pass(mut e, tapped, history[history.len() - fresh..], pos - fresh - shift, true)?
             submit_step(mut e)?
             proposed = picks(e, false)?[0]
             drafted += 1
@@ -129,12 +133,13 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
         }
         e.stats.steps += 1
         feature_start = 1
+        consumed = pos + fresh
         for i in 0..fresh {
-            if eos(follow[i], ignore_eos) { stopped = true; break }
             history.push(follow[i])
+            if eos(follow[i], ignore_eos) { stopped = true; break }
             if !emit(follow[i]) { fail GpuError { reason: "output interrupted" } }
         }
-        if e.trace_rows { e.committed.push((history.len() - pos - 1).to_u32()) }
+        if e.trace_rows { e.committed.push((visible_end(history.len(), stopped) - pos - 1).to_u32()) }
     }
     if e.track_host {
         e.stats.host_ns = Metal.time() - begin - e.stats.submit_ns
@@ -142,11 +147,17 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
         e.stats.heap_bytes = std.perf.heap_bytes() - bytes
         e.stats.buffer_copies = std.perf.buffer_copies() - copies
     }
-    // A final rejected draft may have queued restoration blits.
+    // Capture only rows the target consumed, after any queued rollback.
+    // An accepted EOS can be in KV even though it isn't visible to the client.
+    if keep_reply { save_reply(mut e, history[..consumed])? }
     submit()?
     let end = Metal.phase(0)
-    Generation { tokens: history.slice(prompt.len(), history.len()), stopped, cached, drafted, accepted,
+    Generation { tokens: history.slice(prompt.len(), visible_end(history.len(), stopped)), stopped, cached, drafted, accepted,
         prefill_ns: split - start, decode_ns: end - split }
+}
+
+priv fn visible_end(length: u64, stopped: bool) -> u64 {
+    if stopped { length - 1 } else { length }
 }
 
 test "only Qwen4 end-of-message and end-of-text stop generation" {

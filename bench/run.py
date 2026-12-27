@@ -35,6 +35,8 @@ def launch(label, mode, args, *, binary=None):
         command += [str(args.port)] + (['mtp'] if mode == 'mtp' else [])
         if not cache:
             command.append('--no-prompt-cache')
+        elif getattr(args, 'reply_cache', False):
+            command.append('--reply-cache')
         if trace:
             command.append('--trace-rows')
         return command, None
