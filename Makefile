@@ -76,11 +76,17 @@ build/.assets: tools/assets.sh
 	tools/assets.sh
 	touch $@
 
-$(REF): tools/native.sh build/.assets
+$(REF).revision: tools/native.sh build/.assets
 	tools/native.sh reference
-	cp build/reference/zig-out/native/bin/tensorfold-native $@
+
+$(REF): $(REF).revision
+	@test -x $@ || tools/native.sh reference
 
 reference: $(REF)
+
+.PHONY: reference-status
+reference-status:
+	tools/native.sh status
 
 # Controlled graph comparison. No TensorFold dependency in the normal release.
 .PHONY: matched matched-bench

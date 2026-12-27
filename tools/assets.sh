@@ -4,15 +4,16 @@ cd "$(dirname "$0")/.."
 path=share/tensorfold/tokenizers/qwen4-ultra
 source=${TOKENIZER_DIR:-${TENSORFOLD:-../TensorFold}/zig-out/native/$path}
 mkdir -p build/bin "build/$path"
-release=tensorfold-1.4.2-macos-arm64
+version=1.5.0
+release=tensorfold-$version-macos-arm64
 if [ -z "${TOKENIZER_DIR:-}" ] && [ ! -d "$source" ]; then
     source="$HOME/.cache/tensorfold-release/$release/$path"
     if [ ! -d "$source" ]; then
         tmp=$(mktemp -d build/tokenizer.XXXXXX)
         trap 'rm -rf "$tmp"' EXIT
-        url=https://github.com/ashhart/TensorFold/releases/download/v1.4.2
+        url=https://github.com/ashhart/TensorFold/releases/download/v$version
         curl -fLsS --retry 3 "$url/$release.tar.gz" -o "$tmp/archive"
-        echo "07cb4a58f1de143aa5a8e353298a2c1648630d819ab54e8f1daacf593fbed9be  $tmp/archive" | shasum -a 256 -c -
+        echo "3bd4eadafbeb5686bb3448cbdf863cdcc8e0368138f417c65d91f99757a6c81b  $tmp/archive" | shasum -a 256 -c -
         tar -xzf "$tmp/archive" -C "$tmp" "$release/$path"
         source="$tmp/$release/$path"
     fi

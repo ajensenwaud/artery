@@ -22,7 +22,8 @@ else:
 
 RUNS = Path('build/standalone-runs')
 BINARIES = {'reference': 'build/bin/tensorfold-native', 'bloodflow': 'build/bin/bloodflow'}
-REFERENCE_ENV = dict.fromkeys(('TF_WO_SPLIT', 'TF_QWEN4_EXPERT_BLOCKS', 'TF_QWEN4_WIDE_PROMPT'), '1')
+# Let upstream select its stock Metal paths; do not inherit local tuning flags.
+REFERENCE_ENV = {}
 HOST = '127.0.0.1'
 
 
@@ -89,6 +90,10 @@ def metadata(args):
               'checkpoint_manifest_sha256': protocol.digest(files), 'binary_sha256': binaries,
               'bloodflow_metallib_sha256': hashlib.sha256(library.read_bytes()).hexdigest()}
     if 'reference' in args.labels:
+        stamp = Path(BINARIES['reference']).with_suffix('.revision')
+        revision, digest = stamp.read_text().split()
+        protocol.require(digest == binaries['reference'], 'TensorFold binary changed; rebuild the reference')
+        result['reference_revision'] = revision
         result['reference_env'] = REFERENCE_ENV
     return result
 

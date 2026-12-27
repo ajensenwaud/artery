@@ -5,7 +5,7 @@ out=build/matched
 blood=$PWD/.tools/blood-0.0.25/blood
 mkdir -p "$out"/{original,pair,package/lib,package/src}
 tools/native.sh matched
-src=$out/upstream/zig/src
+src=$out/upstream/$(cat "$out/upstream/revision")/zig/src
 
 # The original is the existing Bloodflow operator ABI, not the stock TensorFold GPU backend.
 cp build/bin/bloodflow.metallib "$out/original/"
@@ -36,6 +36,7 @@ pub const mtp = @import("mtp_config.zig");
 ZIG
 cat >"$src/core/matched.zig" <<'ZIG'
 pub const safetensors = @import("safetensors.zig");
+pub const draft_metadata = @import("draft_metadata.zig");
 pub const quant = struct { pub const keys = @import("quant/keys.zig"); };
 ZIG
 zig build-exe -O ReleaseSafe -mcpu=native -lc -lobjc -framework Foundation -framework Metal \

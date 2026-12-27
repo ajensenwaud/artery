@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import tempfile
@@ -144,6 +145,20 @@ class SpeedTests(unittest.TestCase):
         data = paired.analyse(solo, modes, ('bloodflow',))
         self.assertNotIn('delta_percent', data['summary']['plain']['decode'])
 
+    def test_reference_revision_is_bound_to_the_executable(self):
+        ref = self.root / 'tensorfold-native'
+        ref.write_bytes(b'upstream')
+        (self.root / 'bloodflow.metallib').write_bytes(b'library')
+        revision = 'a' * 40
+        ref.with_suffix('.revision').write_text(f'{revision} {hashlib.sha256(ref.read_bytes()).hexdigest()}\n')
+        args = SimpleNamespace(model=self.root, labels=['reference'])
+        with patch.dict(run.BINARIES, reference=ref, bloodflow=self.root / 'bloodflow'):
+            self.assertEqual(run.metadata(args)['reference_revision'], revision)
+            ref.write_bytes(b'stale')
+            with self.assertRaisesRegex(ValueError, 'TensorFold binary changed'):
+                run.metadata(args)
+
+    @patch.dict('os.environ', TF_WO_SPLIT='1', TENSORFOLD_TEST='1')
     def test_launch_modes_and_health(self):
         args = SimpleNamespace(model=self.root, port=8000)
         for mode in ('plain', 'mtp'):
@@ -154,7 +169,7 @@ class SpeedTests(unittest.TestCase):
             cmd, env = run.launch('reference', mode, args)
             self.assertEqual(cmd[:3], ['build/bin/tensorfold-native', 'serve', str(self.root)])
             self.assertIn('--no-drafts' if mode == 'plain' else '--mtp-drafts', cmd)
-            self.assertEqual(env['TF_WO_SPLIT'], '1')
+            self.assertFalse(any(k.startswith(('TF_', 'TENSORFOLD_')) for k in env))
         with patch.object(run, 'HTTPConnection') as connection:
             conn = connection.return_value
             conn.getresponse.return_value.status = 503
