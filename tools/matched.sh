@@ -9,7 +9,7 @@ src=$out/upstream/$(cat "$out/upstream/revision")/zig/src
 
 # The original is the existing Bloodflow operator ABI, not the stock TensorFold GPU backend.
 cp build/bin/bloodflow.metallib "$out/original/"
-xcrun metal -fno-fast-math -DBF_PAIR_TILE=1 -c native/dense.metal -o "$out/dense.air"
+xcrun metal "$@" -DBF_PAIR_TILE=1 -c native/dense.metal -o "$out/dense.air"
 xcrun metallib "$out/dense.air" build/air/{draft,gdn,indexed,moe,ple}.air -o "$out/pair/bloodflow.metallib"
 
 xcrun clang -O3 -mmacosx-version-min=15.0 -fobjc-arc -Wall -Wextra -Werror -DBF_MATCHED -c native/device.m -o "$out/device.o"

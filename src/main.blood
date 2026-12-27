@@ -36,7 +36,7 @@ priv fn check_numeric_edges() needs { Metal } fails { GpuError } {
     let gated = allocate(WIDE_BYTES)?
     let norm = allocate(WIDE_BYTES)?
     let taps = allocate(8192 * 8)?
-    let tail = allocate(9 * WIDE_BYTES)?
+    let tail = allocate(TAIL_BYTES)?
     let rows = Vec.filled<u8>(logits.size, 0)
     std.bytes.store_u32_le(mut rows.items, 53 * 4, 0x3f800000)
     std.bytes.store_u32_le(mut rows.items, 234567 * 4, 0x3f800000)
@@ -80,12 +80,13 @@ priv fn check_generation(mut e: Engine, t: Tokenizer)
         fail GpuError { reason: "prefix reuse changed the greedy result" }
     }
     reset(mut e)
+    let window = e.window
     e.window = 1
     let serial = generate(mut e, ids, 17, true)?
     check_budget(e)?
     if !std.slice.eq(plain.tokens, serial.tokens) { fail GpuError { reason: "batched prefill disagrees with serial" } }
     reset(mut e)
-    e.window = WINDOW
+    e.window = window
     e.mtp = true
     let draft = generate(mut e, ids, 17, true)?
     check_budget(e)?
@@ -108,11 +109,15 @@ priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, 
     let mode = if n == 0 { "" } else { args[0] }
     let check = mode == "check" && n == 2
     let tokenize = mode == "tokenize" && n == 3
-    let server = mode == "serve" && (n == 3 || (n == 4 && args[3] == "mtp"))
+    let trace = mode == "serve" && n >= 4 && args[n - 1] == "--trace-rows"
+    let serve_args = if trace { n - 1 } else { n }
+    let no_cache = mode == "serve" && serve_args >= 4 && args[serve_args - 1] == "--no-prompt-cache"
+    if no_cache { serve_args -= 1 }
+    let server = mode == "serve" && (serve_args == 3 || (serve_args == 4 && args[3] == "mtp"))
     let generate_text = (mode == "generate" || mode == "profile" || mode == "host" || mode == "chat") &&
         (n == 4 || (n == 5 && args[4] == "mtp"))
     if !check && !tokenize && !server && !generate_text {
-        std.sys.Stdio.eprintln("usage: bloodflow check MODEL | tokenize MODEL TEXT | serve MODEL PORT [mtp] | {generate|chat|profile|host} MODEL TEXT TOKENS [mtp]")
+        std.sys.Stdio.eprintln("usage: bloodflow check MODEL | tokenize MODEL TEXT | serve MODEL PORT [mtp] [--no-prompt-cache] [--trace-rows] | {generate|chat|profile|host} MODEL TEXT TOKENS [mtp]")
         return 2
     }
     let dir = args[1]
@@ -129,12 +134,13 @@ priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, 
         check_numeric_edges()?
         check_embeddings(dir, w)?
     }
-    let mtp = (server && n == 4) || (generate_text && n == 5)
-    let e = new_engine(move w, 8192, mtp || check)?
+    let mtp = (server && serve_args == 4) || (generate_text && n == 5)
+    let e = new_engine_with_cache(move w, 8192, mtp || check, !no_cache)?
     if check {
         e.mtp = false
         check_generation(mut e, t)?
     } else if server {
+        e.trace_rows = trace
         serve(mut e, t, number(args[2], 65535)?.to_u16())?
     } else {
         let ids = if mode == "chat" {

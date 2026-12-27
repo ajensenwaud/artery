@@ -21,12 +21,19 @@ priv fn next_cut(filled: u64, end: u64, cuts: [u32]) -> u64 {
     end
 }
 
-// Resume on the original prompt grid. Images cap the pass and ignore cache cuts.
+// Native text chunks start at 0, 16, 32, ... even after a partial cache hit.
+// A 258-token checkpoint therefore resumes with 14 rows, not 16.
+priv fn text_prefill_end(pos: u64, length: u64, window: u64) -> u64 {
+    let rows = if window == PREFILL_WINDOW { window - pos % window } else { window }
+    prefill_end(pos, length, rows, 0, [], [])
+}
+
+// Count from the resumed position. Readout-only requests pass no cache marks.
 pub fn prefill_end(filled: u64, prompt_len: u64, window: u64, images: u32, chunks: [u32], marks: [u32]) -> u64 {
     if filled >= prompt_len || window == 0 { return 0 }
     let width = if images != 0 { std.num.min(window, 256) } else { window }
     let end = next_cut(filled, filled + std.num.min(width, prompt_len - filled), chunks)
-    if images != 0 { end } else { next_cut(filled, end, marks) }
+    next_cut(filled, end, marks)
 }
 
 test "MTP keeps target picks through the first miss or final bonus" {
@@ -60,6 +67,18 @@ test "MTP accepts the pending row alone and rejects bad shapes" {
     assert verify_chain(wide, wide, mut rows, mut output) == 0
 }
 
+test "TFQ prompt passes take 16 rows from the current prefix, including after a short cut" {
+    assert prefill_end(0, 33, PREFILL_WINDOW, 0, [], []) == 16
+    assert prefill_end(16, 33, PREFILL_WINDOW, 0, [], []) == 32
+    assert prefill_end(32, 33, PREFILL_WINDOW, 0, [], []) == 33
+    assert prefill_end(5, 33, PREFILL_WINDOW, 0, [], []) == 21
+    assert text_prefill_end(258, 531, PREFILL_WINDOW) == 272
+    assert text_prefill_end(272, 531, PREFILL_WINDOW) == 288
+    assert text_prefill_end(258, 260, PREFILL_WINDOW) == 260
+    assert text_prefill_end(258, 531, WINDOW) == 290
+    assert prefill_end(0, 33, WINDOW, 0, [], []) == 32
+}
+
 test "prefill respects prompt chunks and cache checkpoints even on resume" {
     assert prefill_end(0, 99, 16, 0, [], []) == 16
     assert prefill_end(16, 99, 64, 0, [8, 16, 48], [16, 32]) == 32
@@ -69,8 +88,9 @@ test "prefill respects prompt chunks and cache checkpoints even on resume" {
     assert prefill_end(99, 99, 64, 0, [], []) == 0
 }
 
-test "image prefill keeps prompt cuts but ignores reuse marks" {
-    assert prefill_end(16, 600, 512, 1, [], [32]) == 272
-    assert prefill_end(16, 600, 512, 1, [32], [24]) == 32
+test "image prefill caps the pass at 256 and still honours earlier cuts" {
+    assert prefill_end(16, 600, 512, 1, [], []) == 272
+    assert prefill_end(16, 600, 512, 1, [32], []) == 32
+    assert prefill_end(16, 600, 512, 1, [32], [24]) == 24
     assert prefill_end(16, 600, 16, 1, [], []) == 32
 }

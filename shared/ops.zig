@@ -67,13 +67,17 @@ pub fn embed(m: *const Matrix, ids: Buf, h: Buf, rows: usize) !void {
     try dispatch(.dense_embed, &.{ ids, h, m.weight, m.scales, m.biases }, &.{}, 2, rows, 256);
 }
 
-pub fn norm(h: Buf, gamma: Buf, normed: Buf, streams: usize, rows: usize) !void {
+fn norm(h: Buf, gamma: Buf, normed: Buf, streams: usize, rows: usize, threads: usize) !void {
     try denseRows(rows);
     if (streams != 1 and streams != 4) return error.InvalidStreams;
     const width = streams * 2048;
     if (gamma.size != width * 2 or h.size < rows * width * 4 or normed.size < rows * width * 4)
         return error.InvalidNorm;
-    try dispatch(.dense_norm, &.{ h, gamma, normed }, &.{}, streams, rows, 256);
+    try dispatch(.dense_norm, &.{ h, gamma, normed }, &.{}, streams, rows, threads);
+}
+
+pub fn draftNorm(h: Buf, gamma: Buf, normed: Buf, streams: usize, rows: usize) !void {
+    try norm(h, gamma, normed, streams, rows, 32);
 }
 
 pub const Hyper = struct {
@@ -98,7 +102,7 @@ pub const Hyper = struct {
         const normed = try a.scratch(rows * 8192);
         const low = try a.scratch(rows * 256);
         const up = try a.scratch(rows * 8192);
-        try norm(h, self.gamma, normed, 4, rows);
+        try norm(h, self.gamma, normed, 4, rows, 256);
         try dense(&self.down, normed, low, rows, .silu);
         if (self.inject) |*m| try dense(m, normed, inject, rows, .sigmoid);
         try project(&self.up, low, up, rows);
@@ -177,8 +181,8 @@ const Indexed = struct {
     fn blocks(p: *const Indexed, a: *Arena, x: Buf, cache: Buf, pos: usize, rows: usize, capacity: usize) !Buf {
         // Dense attention ignores the block list. Keep raw keys for future sparse rows.
         if (capacity < 2052) return a.scratch(1);
-        const raw = try cache.sub(capacity * 4096, capacity * 512);
-        const pooled = try cache.sub(capacity * 4608, (capacity / 4) * 512);
+        const raw = try cache.sub(capacity * 2048, capacity * 256);
+        const pooled = try cache.sub(capacity * 2304, (capacity / 4) * 256);
         const qk = try a.scratch(rows * 640);
         try project(&p.index_qk, x, qk, rows);
         try dispatch(.indexed_index, &.{ qk, raw, p.index_q_norm }, &.{@intCast(pos)}, 5, rows, 32);
@@ -255,7 +259,7 @@ pub const Layer = struct {
         try project(&p.beta, x, beta, rows);
 
         // Only a verification pair gets two frames. Save row zero for rollback.
-        const paired = rows == 2 and conv.size == 2 * 3 * 8192 * 4 and state.size == 2 * 32 * 128 * 128 * 4;
+        const paired = rows == 2 and conv.size == 2 * 3 * 8192 * 2 and state.size == 2 * 32 * 128 * 128 * 4;
         const args = [_]u32{ @intCast(rows), @intFromBool(paired) };
         try dispatch(.gdn_prepare, &.{ qkv, conv, p.taps, decay, beta, p.log_a, p.dt }, &args, 64 + rows, 1, 32);
         try dispatch(.gdn_recur, &.{ qkv, decay, beta, state, readout }, &args, 8, 32, 128);
@@ -267,19 +271,19 @@ pub const Layer = struct {
         if (rows == 0 or rows > window or capacity > 1048576 or pos > capacity or rows > capacity - pos)
             return error.InvalidAttentionSpan;
         const p = &self.attention.indexed;
-        const qg = try a.scratch(rows * 8192);
-        const keys = try cache.sub(0, capacity * 2048);
-        const values = try cache.sub(capacity * 2048, capacity * 2048);
-        const k = try keys.sub(pos * 2048, rows * 2048);
-        const v = try values.sub(pos * 2048, rows * 2048);
+        const projections = try a.scratch(rows * 9216);
+        const qg = try projections.sub(0, rows * 8192 * 4);
+        const k = try projections.sub(qg.size, rows * 512 * 4);
+        const v = try projections.sub(qg.size + k.size, k.size);
+        const keys = try cache.sub(0, capacity * 1024);
+        const values = try cache.sub(keys.size, keys.size);
         try project(&p.q, x, qg, rows);
         try project(&p.k, x, k, rows);
         try project(&p.v, x, v, rows);
-        try dispatch(.indexed_qk, &.{ qg, k, p.q_norm, p.k_norm }, &.{@intCast(pos)}, 18, rows, 32);
+        try dispatch(.indexed_qk, &.{ projections, cache, p.q_norm, p.k_norm }, &.{ @intCast(pos), @intCast(rows), @intCast(capacity) }, 20, rows, 32);
         const chosen = try p.blocks(a, x, cache, pos, rows, capacity);
 
-        // At most 2048 selected tokens and three trailing tokens per query.
-        const parts = (@min(pos + rows, 2051) + 255) / 256;
+        const parts = 16;
         const partial = try a.scratch(rows * 16 * parts * 258);
         const gated = try a.scratch(rows * 4096);
         const args = [_]u32{ @intCast(pos), @intCast(parts) };
@@ -420,7 +424,7 @@ pub const Ple = struct {
         // Two speculative calls can share one submission but not their input slots.
         if (rows == 0 or rows > window or slot > window - rows) return error.InvalidPleSlot;
         const data = try self.staging.sub(slot * row_bytes, rows * row_bytes);
-        if (hidden.size < rows * 8192 * 4 or tail.size < 9 * 8192 * 4) return error.InvalidPleShape;
+        if (hidden.size < rows * 8192 * 4 or tail.size < 9 * 8192 * 2) return error.InvalidPleShape;
         const x = try a.scratch(rows * 2048);
         const key = try a.scratch(rows * 8192);
         const value = try a.scratch(rows * 2048);

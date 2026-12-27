@@ -16,7 +16,7 @@ const wide = hidden * streams;
 const wide_bytes = storage.wide_bytes;
 const vocab = 248320;
 const eos = 248044;
-const kv_bytes = (capacity * 1152 + (capacity / 4) * 128) * 4;
+const kv_bytes = (capacity * 1152 + (capacity / 4) * 128) * 2;
 const layer_count = 40;
 const mtp_layout = [_]graph.Layer{.{ .kind = .indexed_attention, .feed_forward = .routed }};
 
@@ -176,9 +176,9 @@ const Batch = struct {
         try device.upload(p.ids, std.mem.sliceAsBytes(ids));
         try ops.embed(&self.plan.embedding, p.ids, h, rows);
         try device.dispatch(.draft_compact, &.{ h, raw }, &.{}, 2, rows, 256);
-        try ops.norm(raw, p.norm_embedding, unit, 1, rows);
+        try ops.draftNorm(raw, p.norm_embedding, unit, 1, rows);
         try ops.project(&p.embedding, unit, emb, rows);
-        try ops.norm(features, p.norm_hidden, norm, streams, rows);
+        try ops.draftNorm(features, p.norm_hidden, norm, streams, rows);
         try ops.project(&p.hidden_projection, norm, h, rows * streams);
         try device.dispatch(.draft_add, &.{ h, emb }, &.{}, 8, rows, 256);
         a.used = self.base;

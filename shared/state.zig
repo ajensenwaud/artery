@@ -8,9 +8,9 @@ pub const capacity: usize = 8192;
 pub const window: usize = 32;
 pub const wide_bytes: usize = 8192 * 4;
 const vocab = 248320;
-const conv_bytes = 3 * wide_bytes;
-const delta_bytes = 32 * 128 * 128 * 4;
-const tail_bytes = 9 * wide_bytes;
+const conv_bytes: usize = 3 * 8192 * 2;
+const delta_bytes: usize = 32 * 128 * 128 * 4;
+const tail_bytes: usize = 9 * 8192 * 2;
 const block_bytes = conv_bytes + delta_bytes;
 const frame_bytes = 30 * block_bytes + tail_bytes;
 

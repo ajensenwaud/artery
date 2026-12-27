@@ -29,12 +29,23 @@ HOST = '127.0.0.1'
 
 def launch(label, mode, args, *, binary=None):
     command = [str(binary or BINARIES[label]), 'serve', str(args.model)]
+    cache = not getattr(args, 'no_prompt_cache', False)
+    trace = getattr(args, 'row_trace', None)
     if label == 'bloodflow':
-        return command + [str(args.port)] + (['mtp'] if mode == 'mtp' else []), None
+        command += [str(args.port)] + (['mtp'] if mode == 'mtp' else [])
+        if not cache:
+            command.append('--no-prompt-cache')
+        if trace:
+            command.append('--trace-rows')
+        return command, None
     command += ['--name', 'qwen4', '--host', HOST, '--port', str(args.port), '--context', '8192',
-                '--parallel', '2', '--prompt-cache-gib', '2']
-    command += ['--mtp-drafts', '4'] if mode == 'mtp' else ['--no-drafts']
+                '--parallel', '1', '--prompt-cache-gib', '2' if cache else '0']
+    command += ['--mtp-drafts', '1'] if mode == 'mtp' else ['--no-drafts']
     env = {k: v for k, v in os.environ.items() if not k.startswith(('TF_', 'TENSORFOLD_'))}
+    if trace:
+        env['TF_LANE_TRACE'] = str(trace)
+        if mode == 'mtp':
+            env['TF_X3_COPY_CAP'] = '0'  # Disable copied continuations in the diagnostic profile.
     return command, dict(env, **REFERENCE_ENV)
 
 
@@ -56,7 +67,8 @@ def serve(label, mode, args, name, *, binary=None):
     with socket.socket() as probe:
         if probe.connect_ex((HOST, args.port)) == 0:
             raise RuntimeError(f'port {args.port} is already occupied')
-    prefix = ' '.join(f'{k}={v}' for k, v in REFERENCE_ENV.items()) + ' ' if env else ''
+    prefix = ''.join(f'{k}={shlex.quote(v)} ' for k, v in (env or {}).items()
+                     if k.startswith(('TF_', 'TENSORFOLD_')))
     print(prefix + shlex.join(command), flush=True)
     with path.open('w') as log:
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env)

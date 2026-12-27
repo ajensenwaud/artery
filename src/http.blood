@@ -342,13 +342,18 @@ pub fn serve(mut e: Engine, t: Tokenizer, port: u16)
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move listener)
     let bound = std.sys.Net.local_port(listener)?
-    std.sys.Stdio.eprintln("serving qwen4 at http://127.0.0.1:$bound/v1; context: ${e.capacity}; mtp: ${e.mtp}")
+    std.sys.Stdio.eprintln("serving qwen4 at http://127.0.0.1:$bound/v1; context: ${e.capacity}; mtp: ${e.mtp}; prompt rows: ${e.window}; cache: ${e.cache_enabled}")
     let salt = ""
     loop {
         let fd = std.sys.Net.accept_nonblocking(listener)?
         defer std.sys.Net.close_quiet(move fd)
         try { http_client(fd, mut e, t, mut salt)? } catch {
             err => std.sys.Stdio.eprintln("HTTP connection failed: $err")
+        }
+        if e.trace_rows && (!e.filled.is_empty() || !e.committed.is_empty()) {
+            std.sys.Stdio.eprintln("rows: [${std.json.encode(e.filled)},${std.json.encode(e.committed)}]")
+            e.filled.clear()
+            e.committed.clear()
         }
     }
 }

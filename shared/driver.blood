@@ -13,6 +13,8 @@ priv fn trial(args: [str]) -> u8 needs { Metal, Trial, std.sys.Fs }
     bind_pipelines()?
     let weights = load_weights(args[0])?
     let engine = new_engine(move weights, 8192, args[1] == "mtp")?
+    // Preserve the original controlled experiment, not the stock server profile.
+    engine.window = 32
     let ids = Vec.filled<u32>(8192, 0)
     let limit = 0u32
     while true {

@@ -15,10 +15,13 @@ kernel void moe_route(device const float *logits [[buffer(0)]],
     uint keys[8];
     for (uint i = 0; i < 8; i++) {
         uint id = lane + 32 * i;
-        float x = logits[id];
-        uint bits = x == 0 ? 0 : as_type<uint>(x);
-        uint key = isnan(x) ? 0xffffffffu : (x < 0 ? ~bits : bits ^ 0x80000000u);
-        keys[i] = (key & 0xffff0000u) | (255 - id);
+        // The projection stores BF16 values in FP32. Compare bits so subnormals
+        // retain their rank, both zeros tie and every NaN sorts first.
+        uint bits = as_type<uint>(logits[id]) >> 16;
+        if (bits == 0x8000u) bits = 0;
+        uint key = (bits & 0x8000u) ? 0xffffu - bits : bits | 0x8000u;
+        if ((bits & 0x7fffu) > 0x7f80u) key = 0xffffu;
+        keys[i] = (key << 16) | (255 - id);
     }
     uint expert = 0;
     for (uint rank = 0; rank < 8; rank++) {
@@ -146,8 +149,9 @@ kernel void moe_block(device const uchar *file [[buffer(0)]],
         v = moe_hadamard(v, lane);
         float4 av = abs(v);
         float peak = simd_max(max(max(av.x, av.y), max(av.z, av.w)));
-        float scale = peak / 127.0f;
-        float4 q = clamp(rint(v * (scale > 0 ? 1.0f / scale : 0.0f)), -127.0f, 127.0f);
+        float scale = peak > 0 ? peak / 127.0f : 0.0f;
+        float invScale = peak > 0 ? 1.0f / scale : 0.0f;
+        float4 q = clamp(rint(v * invScale), -127.0f, 127.0f);
         for (uint i = 0; i < 4; i++) ((threadgroup float *)quant)[lane + i * 32] = q[i];
         if (lane == 0) {
             float w = ((device const half *)(file + h.scales))[m.scale + g.x];
@@ -202,7 +206,8 @@ kernel void moe_finish(device const uchar *file [[buffer(0)]],
     float4 value = moe_reduce(partial, blocks, lane) * moe_read(vectors + m[down ? 2 : 0].sv, lane);
     if (!down) {
         float4 up = moe_reduce(partial + 64 * 129, blocks, lane) * moe_read(vectors + m[1].sv, lane);
-        value = (value / (1.0f + precise::exp(-value))) * up;
+        // TFP6 uses fast FP32 exp, unlike the router and shared gate.
+        value = (value / (1.0f + fast::exp(-value))) * up;
     }
     out += g.y * (down ? 2048 : 512) + g.x * 128;
     for (uint i = 0; i < 4; i++) out[lane + 32 * i] = moe_round(value[i]);

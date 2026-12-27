@@ -20,7 +20,7 @@ pub fn bind_gdn(w: Weights, stem: str) -> GdnPlan fails { GpuError } {
     }
 }
 
-// conv keeps the three preceding QKV rows, oldest first. The FP32 recurrent
+// conv keeps the three preceding BF16 QKV rows, oldest first. The FP32 recurrent
 // state is [value head, value channel, key channel]. Both persist across calls.
 pub fn gdn(p: GdnPlan, mut a: Arena, x: Buf, y: Buf, conv: Buf, state: Buf, rows: u64)
     needs { Metal } fails { GpuError } {
@@ -37,7 +37,7 @@ pub fn gdn(p: GdnPlan, mut a: Arena, x: Buf, y: Buf, conv: Buf, state: Buf, rows
 
     // A speculative pair can roll back to its first token. Both views must
     // supply a second frame; ordinary calls only write the live state.
-    let paired = rows == 2 && conv.size == 2 * 3 * 8192 * 4 && state.size == 2 * 32 * 128 * 128 * 4
+    let paired = rows == 2 && conv.size == 2 * 3 * 8192 * 2 && state.size == 2 * 32 * 128 * 128 * 4
     let snapshot: u32 = if paired { 1 } else { 0 }
     let args = [rows.to_u32(), snapshot]
     dispatch(K_GDN_PREPARE, [qkv, conv, p.taps, decay, beta, p.log_a, p.dt], args, 64 + rows, 1, 32)?

@@ -1,10 +1,10 @@
 namespace bloodflow
 
-// K and V each have two 256-wide heads. Sparse contexts also keep the raw
-// index keys, then one pooled key per complete four-token block.
+// Cache counts are in four-byte allocation units, each holding two BF16s.
+// K and V each have two 256-wide heads. Only sparse contexts need index keys.
 pub fn indexed_floats(capacity: u64) -> u64 {
-    if capacity < 2052 { return capacity * 1024 }
-    capacity * 1152 + (capacity / 4) * 128
+    if capacity < 2052 { return capacity * 512 }
+    capacity * 576 + (capacity / 4) * 64
 }
 
 priv fn indexed_gamma(w: Weights, name: str, width: u64) -> Buf fails { GpuError } {
@@ -39,8 +39,8 @@ priv fn indexed_blocks(p: IndexedPlan, mut a: Arena, x: Buf, cache: Buf,
     // Dense rows never read the block list. Still build their keys if a later
     // row could use sparse attention.
     if capacity < 2052 { return scratch(mut a, 1)? }
-    let raw = slice(cache, capacity * 4096, capacity * 512)?
-    let pooled = slice(cache, capacity * 4608, (capacity / 4) * 512)?
+    let raw = slice(cache, capacity * 2048, capacity * 256)?
+    let pooled = slice(cache, capacity * 2304, (capacity / 4) * 256)?
     let qk = scratch(mut a, rows * 640)?
     project(p.index_qk, x, qk, rows)?
     dispatch(K_INDEXED_INDEX, [qk, raw, p.index_q_norm], [pos.to_u32()], 5, rows, 32)?
@@ -65,21 +65,22 @@ pub fn indexed(p: IndexedPlan, mut a: Arena, x: Buf, y: Buf, cache: Buf,
     if rows == 0 || rows > 32 || capacity > 1048576 || pos > capacity || rows > capacity - pos {
         fail GpuError { reason: "invalid indexed attention span" }
     }
-    let qg = scratch(mut a, rows * 8192)?
-    let keys = slice(cache, 0, capacity * 2048)?
-    let values = slice(cache, capacity * 2048, capacity * 2048)?
-    let k = slice(keys, pos * 2048, rows * 2048)?
-    let v = slice(values, pos * 2048, rows * 2048)?
+    // Projections use FP32 slots. Pack K after RoPE and V directly into BF16.
+    let projections = scratch(mut a, rows * 9216)?
+    let qg = slice(projections, 0, rows * 8192 * 4)?
+    let k = slice(projections, qg.size, rows * 512 * 4)?
+    let v = slice(projections, qg.size + k.size, k.size)?
+    let keys = slice(cache, 0, capacity * 1024)?
+    let values = slice(cache, keys.size, keys.size)?
     project(p.q, x, qg, rows)?
     project(p.k, x, k, rows)?
     project(p.v, x, v, rows)?
-    dispatch(K_INDEXED_QK, [qg, k, p.q_norm, p.k_norm], [pos.to_u32()], 18, rows, 32)?
+    let layout = [pos.to_u32(), rows.to_u32(), capacity.to_u32()]
+    dispatch(K_INDEXED_QK, [projections, cache, p.q_norm, p.k_norm], layout, 20, rows, 32)?
     let chosen = indexed_blocks(p, mut a, x, cache, pos, rows, capacity)?
 
-    // At most 2048 selected tokens plus three unpooled tail tokens. A part
-    // holds a 256-wide numerator, softmax maximum and denominator.
-    let limit = if pos + rows > 2051 { 2051 } else { pos + rows }
-    let parts = (limit + 255) / 256
+    // Stock splits each causal list into 16 parts, including short rows.
+    let parts = 16u64
     let partial = scratch(mut a, rows * 16 * parts * 258)?
     let gated = scratch(mut a, rows * 4096)?
     let args = [pos.to_u32(), parts.to_u32()]

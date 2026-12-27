@@ -7,6 +7,7 @@ static inline float ple_weight(ushort bits) {
 
 static inline float ple_bf(float x) {
     uint u = as_type<uint>(x);
+    if ((u & 0x7fffffffu) > 0x7f800000u) return as_type<float>((u & 0xffff0000u) | 0x400000u);
     return as_type<float>((u + 0x7fffu + ((u >> 16) & 1u)) & 0xffff0000u);
 }
 
@@ -28,7 +29,10 @@ static inline T ple_sum(T x, threadgroup T *partial, uint t) {
     T sum = simd_sum(x);
     if (lane == 0) partial[t / 32] = sum;
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    return simd_sum(lane < 8 ? partial[lane] : T(0));
+    // Qwen4 accumulates the eight SIMD partials in order, not a second tree.
+    T total = T(0);
+    for (uint i = 0; i < 8; ++i) total += partial[i];
+    return total;
 }
 
 kernel void ple_gate(device float *key [[buffer(0)]],
@@ -59,9 +63,10 @@ kernel void ple_gate(device float *key [[buffer(0)]],
         float q = ple_bf(x.y * (1.0f + ple_weight(qn[i])));
         dot += ple_bf(k * q);
     }
-    float score = ple_bf(ple_bf(ple_sum(dot, products, t)) / sqrt(2048.0f));
-    float root = score == 0 ? 0 : copysign(sqrt(max(abs(score), 1e-6f)), score);
-    float gate = ple_bf(1.0f / (1.0f + exp(-ple_bf(root))));
+    float score = ple_bf(ple_bf(ple_sum(dot, products, t)) / precise::sqrt(2048.0f));
+    float root = ple_bf(precise::sqrt(max(abs(score), 1e-6f)));
+    float signed_root = score > 0 ? root : (score < 0 ? -root : score);
+    float gate = ple_bf(1.0f / (1.0f + exp(-signed_root)));
 
     // All four streams share one projected value but have separate gates and RMS scales.
     float gated[8], sq = 0.0f;
@@ -80,14 +85,14 @@ kernel void ple_conv(device float *hidden [[buffer(0)]],
                      device const float *gated [[buffer(1)]],
                      device const float *normed [[buffer(2)]],
                      device const ushort *weights [[buffer(3)]],
-                     device float *tail [[buffer(4)]],
+                     device ushort *tail [[buffer(4)]],
                      constant uint *args [[buffer(30)]],
                      uint2 gid [[thread_position_in_grid]]) {
     // Each thread owns a channel and a phase. The three phases have disjoint ring slots.
     uint col = gid.x, pos = args[0] + gid.y;
-    float a = pos < 9 ? 0 : tail[(pos % 9) * 8192 + col];
-    float b = pos < 6 ? 0 : tail[((pos + 3) % 9) * 8192 + col];
-    float c = pos < 3 ? 0 : tail[((pos + 6) % 9) * 8192 + col];
+    float a = pos < 9 ? 0 : ple_weight(tail[(pos % 9) * 8192 + col]);
+    float b = pos < 6 ? 0 : ple_weight(tail[((pos + 3) % 9) * 8192 + col]);
+    float c = pos < 3 ? 0 : ple_weight(tail[((pos + 6) % 9) * 8192 + col]);
     float4 w = float4(ple_weight(weights[col * 4]), ple_weight(weights[col * 4 + 1]),
                       ple_weight(weights[col * 4 + 2]), ple_weight(weights[col * 4 + 3]));
     for (uint r = gid.y; r < args[1]; r += 3) {
@@ -100,10 +105,12 @@ kernel void ple_conv(device float *hidden [[buffer(0)]],
             float half_exp = precise::exp(0.5f * x);
             act = ple_bf((x * half_exp) * half_exp);
         } else {
-            act = ple_bf(x / (1.0f + exp(-x)));
+            float e = precise::exp(-abs(x));
+            act = ple_bf((x < 0 ? x * e : x) / (1.0f + e));
         }
         hidden[i] = ple_bf(hidden[i] + ple_bf(gated[i] + act));
-        tail[((args[0] + r) % 9) * 8192 + col] = d;
+        // normed already holds BF16-rounded activations.
+        tail[((args[0] + r) % 9) * 8192 + col] = ushort(as_type<uint>(d) >> 16);
         a = b;
         b = c;
         c = d;

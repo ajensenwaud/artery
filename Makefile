@@ -5,6 +5,8 @@ MODE ?=
 BF := build/bin/bloodflow
 REF := build/bin/tensorfold-native
 AIR := $(patsubst native/%.metal,build/air/%.air,$(wildcard native/*.metal))
+# TensorFold's CompileOptions.mlx(): safe arithmetic with fast FP32 functions.
+METAL_MATH := -fmetal-math-mode=safe -fmetal-math-fp32-functions=fast
 SOURCES := package.blood $(wildcard src/*.blood native/*.m) $(BLOOD) build/bin/bloodflow.metallib
 NATIVE := BLOOD_CPU=native $(BLOOD) build --release --opt 3 --lto thin
 BASELINE ?= build/host-perf/baseline/bloodflow
@@ -17,7 +19,7 @@ $(BLOOD):
 
 build/air/%.air: native/%.metal Makefile
 	mkdir -p build/air
-	xcrun metal -fno-fast-math -c $< -o $@
+	xcrun metal $(METAL_MATH) -c $< -o $@
 
 build/bin/bloodflow.metallib: $(AIR)
 	mkdir -p build/bin
@@ -84,6 +86,13 @@ $(REF): $(REF).revision
 
 reference: $(REF)
 
+.PHONY: parity operator-check
+operator-check: build/bin/bloodflow.metallib reference
+	bash tools/operator-check.sh build/reference/$$(cut -d' ' -f1 $(REF).revision)
+
+parity: all operator-check
+	python3 bench/parity.py --model "$(MODEL)" --sparse
+
 .PHONY: reference-status
 reference-status:
 	tools/native.sh status
@@ -92,7 +101,7 @@ reference-status:
 .PHONY: matched matched-bench
 matched: build/matched/ready
 build/matched/ready: $(SOURCES) $(wildcard shared/*) tools/native.sh tools/matched.sh Makefile
-	bash tools/matched.sh
+	bash tools/matched.sh $(METAL_MATH)
 	touch $@
 
 matched-bench: matched $(BF)

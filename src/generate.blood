@@ -42,7 +42,7 @@ priv fn submit_step(mut e: Engine) needs { Metal } fails { GpuError } {
 priv fn prefill(mut e: Engine, prompt: [u32], cached: u64) needs { Metal } fails { GpuError } {
     let pos = cached
     while pos < prompt.len() {
-        let end = prefill_end(pos, prompt.len(), e.window, 0, [], [])
+        let end = text_prefill_end(pos, prompt.len(), e.window)
         let finish = end == prompt.len()
         let n = end - pos
         forward(mut e, prompt[..pos], prompt[pos..end], if finish { 1 } else { 0 }, false)?
@@ -57,6 +57,7 @@ priv fn prefill(mut e: Engine, prompt: [u32], cached: u64) needs { Metal } fails
         }
         if finish { save_prefix(mut e, prompt)? }
         submit()?
+        if e.trace_rows { e.filled.push(n.to_u32()) }
         pos = end
     }
 }
@@ -75,6 +76,7 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
     if prompt.len() == 0 || limit == 0 || prompt.len() > e.capacity || limit > e.capacity - prompt.len() {
         fail GpuError { reason: "empty input or context capacity exceeded" }
     }
+    if e.window == 0 || e.window > WINDOW { fail GpuError { reason: "invalid prompt window" } }
     for id in prompt { if id >= 248320 { fail GpuError { reason: "invalid prompt token" } } }
     errdefer { discard(); reset(mut e) }
     let start = Metal.phase(1)
@@ -89,6 +91,7 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
     let stopped = eos(first, ignore_eos)
     if !stopped {
         history.push(first)
+        if e.trace_rows { e.committed.push(1) }
         if !emit(first) { fail GpuError { reason: "output interrupted" } }
     }
     let drafted = 0u64
@@ -131,6 +134,7 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
             history.push(follow[i])
             if !emit(follow[i]) { fail GpuError { reason: "output interrupted" } }
         }
+        if e.trace_rows { e.committed.push((history.len() - pos - 1).to_u32()) }
     }
     if e.track_host {
         e.stats.host_ns = Metal.time() - begin - e.stats.submit_ns

@@ -128,9 +128,9 @@ pub fn draft_pass(mut e: Engine, features: Buf, ids: [u32], pos: u64, finish: bo
     let .Some(p) = e.plan.draft else { fail GpuError { reason: "draft plan unavailable" } }
     embed(e.plan.embedding, stage_ids(p.ids, ids)?, h, rows)?
     dispatch(K_DRAFT_COMPACT, [h, raw], [], 2, rows, 256)?
-    dense_norm(raw, p.norm_embedding, unit, 1, rows)?
+    draft_norm(raw, p.norm_embedding, unit, 1, rows)?
     project(p.embedding, unit, emb, rows)?
-    dense_norm(features, p.norm_hidden, norm, 4, rows)?
+    draft_norm(features, p.norm_hidden, norm, 4, rows)?
     project(p.hidden, norm, h, rows * 4)?
     dispatch(K_DRAFT_ADD, [h, emb], [], 8, rows, 256)?
     a.used = keep

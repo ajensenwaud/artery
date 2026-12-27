@@ -123,7 +123,7 @@ pub fn ple(p: PlePlan, mut a: Arena, hidden: Buf, tail: Buf, pos: u64, previous:
     tokens: [u32], slot: u64) needs { Metal } fails { GpuError } {
     let rows = tokens.len()
     let data = ple_stage(p.staging, slot, rows)?
-    if hidden.size < rows * 8192 * 4 || tail.size < 9 * 8192 * 4 {
+    if hidden.size < rows * 8192 * 4 || tail.size < TAIL_BYTES {
         fail GpuError { reason: "invalid PLE shape" }
     }
     let x = scratch(mut a, rows * 2048)?
