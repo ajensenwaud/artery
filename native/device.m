@@ -6,17 +6,16 @@
 #include <time.h>
 #include <unistd.h>
 
-// One device and one serial queue per process. Blood schedules all work and
-// owns the lifetimes: session allocations precede per-submission uploads.
+// Handles are valid for one session. Input slots are reused only after bf_end.
 typedef struct { uint64_t id, offset, size; } View;
 static id<MTLDevice> device;
 static id<MTLLibrary> library;
 static id<MTLCommandQueue> queue;
 static id<MTLCommandBuffer> command;
 static id<MTLComputeCommandEncoder> compute;
-static NSMutableDictionary<NSString *, id<MTLComputePipelineState>> *pipelines;
+enum { MaxPipelines = 64 };
+static id<MTLComputePipelineState> pipelines[MaxPipelines];
 static NSMutableArray<id<MTLBuffer>> *storage;
-static NSUInteger permanent;
 
 uint64_t bf_time(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
@@ -33,7 +32,6 @@ uint8_t bf_open(void) {
             return 0;
         }
         storage = [NSMutableArray new];
-        pipelines = [NSMutableDictionary new];
         return 1;
     }
 }
@@ -42,18 +40,16 @@ void bf_close(void) {
     if (compute) [compute endEncoding];
     compute = nil;
     command = nil;
-    pipelines = nil;
+    for (NSUInteger i = 0; i < MaxPipelines; i++) pipelines[i] = nil;
     storage = nil;
-    permanent = 0;
     library = nil;
     queue = nil;
     device = nil;
 }
 
-static uint64_t keep(id<MTLBuffer> b, BOOL transient) {
-    if (!b || !storage || (!transient && permanent != storage.count)) return 0;
+static uint64_t keep(id<MTLBuffer> b) {
+    if (!b || !storage) return 0;
     [storage addObject:b];
-    if (!transient) permanent = storage.count;
     return storage.count;
 }
 
@@ -67,7 +63,7 @@ static id<MTLBuffer> resolve(const View *v) {
 uint64_t bf_alloc(uint64_t bytes) {
     @autoreleasepool {
         if (!bytes || bytes > device.maxBufferLength) return 0;
-        return keep([device newBufferWithLength:bytes options:MTLResourceStorageModeShared], NO);
+        return keep([device newBufferWithLength:bytes options:MTLResourceStorageModeShared]);
     }
 }
 
@@ -90,15 +86,15 @@ uint64_t bf_map(const void *path, size_t n, uint64_t *length) {
             deallocator:^(void *addr, NSUInteger len) { munmap(addr, len); }];
         if (!b) { munmap(p, bytes); return 0; }
         *length = st.st_size;
-        return keep(b, NO);
+        return keep(b);
     }
 }
 
-uint64_t bf_stage(const void *data, size_t bytes) {
-    @autoreleasepool {
-        if (!bytes || bytes > device.maxBufferLength) return 0;
-        return keep([device newBufferWithBytes:data length:bytes options:MTLResourceStorageModeShared], YES);
-    }
+uint8_t bf_host_copy(const View *src, const View *dst) {
+    id<MTLBuffer> from = resolve(src), to = resolve(dst);
+    if (!from || !to || src->size != dst->size) return 0;
+    memmove((char *)to.contents + dst->offset, (const char *)from.contents + src->offset, src->size);
+    return 1;
 }
 
 uint8_t bf_download(const View *v, void *data, size_t bytes) {
@@ -138,30 +134,39 @@ uint8_t bf_blit(const View *src, const View *dst, uint8_t zero) {
     }
 }
 
-uint8_t bf_dispatch(const void *key, size_t length, const View *views, size_t count,
-                    const uint32_t *args, size_t nargs, uint64_t x, uint64_t y, uint64_t threads) {
+uint8_t bf_pipeline(uint32_t slot, const void *key, size_t length) {
     @autoreleasepool {
-        if (!key || !length || !threads || !x || !y || count > 30 || nargs > 1024) return 0;
+        if (!key || !length || slot >= MaxPipelines || pipelines[slot]) return 0;
         NSString *name = [[NSString alloc] initWithBytes:key length:length encoding:NSUTF8StringEncoding];
         if (!name) return 0;
-        id<MTLComputePipelineState> pipeline = pipelines[name];
-        if (!pipeline) {
-            NSError *error = nil;
-            id<MTLFunction> fn = [library newFunctionWithName:name];
-            if (fn) pipeline = [device newComputePipelineStateWithFunction:fn error:&error];
-            if (!pipeline) { NSLog(@"Cannot compile %@: %@", name, error); return 0; }
-            pipelines[name] = pipeline;
-        }
+        NSError *error = nil;
+        id<MTLFunction> fn = [library newFunctionWithName:name];
+        if (fn) pipelines[slot] = [device newComputePipelineStateWithFunction:fn error:&error];
+        if (!pipelines[slot]) { NSLog(@"Cannot compile %@: %@", name, error); return 0; }
+        return 1;
+    }
+}
+
+uint8_t bf_dispatch(uint32_t slot, const View *views, size_t count,
+                    const uint32_t *args, size_t nargs, uint64_t x, uint64_t y, uint64_t threads) {
+    @autoreleasepool {
+        if (slot >= MaxPipelines || !threads || !x || !y || count > 30 || nargs > 1024) return 0;
+        id<MTLComputePipelineState> pipeline = pipelines[slot];
         if (threads > pipeline.maxTotalThreadsPerThreadgroup) return 0;
         begin();
         if (!compute) compute = [command computeCommandEncoder];
         if (!compute) return 0;
         [compute setComputePipelineState:pipeline];
-        for (NSUInteger i=0; i<count; i++) {
+        // storage retains all handles through command completion.
+        __unsafe_unretained id<MTLBuffer> buffers[30];
+        NSUInteger offsets[30];
+        for (NSUInteger i = 0; i < count; i++) {
             id<MTLBuffer> b = resolve(&views[i]);
             if (!b || views[i].size == 0) return 0;
-            [compute setBuffer:b offset:views[i].offset atIndex:i];
+            buffers[i] = b;
+            offsets[i] = views[i].offset;
         }
+        [compute setBuffers:buffers offsets:offsets withRange:NSMakeRange(0, count)];
         if (nargs) [compute setBytes:args length:nargs*sizeof(*args) atIndex:30];
         [compute dispatchThreadgroups:MTLSizeMake(x, y, 1) threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
         return 1;
@@ -179,7 +184,6 @@ uint8_t bf_end(uint8_t submit) {
             if (!ok) NSLog(@"Metal command failed: %@", command.error);
         }
         command = nil;
-        [storage removeObjectsInRange:NSMakeRange(permanent, storage.count - permanent)];
         return ok;
     }
 }

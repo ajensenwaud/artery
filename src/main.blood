@@ -5,7 +5,8 @@ priv fn check_embeddings(dir: str, w: Weights)
     let ids: Vec<u32> = [0, 42, 248044, 248319]
     let rows = embedding_rows(dir, ids)?
     let h = allocate(ids.len() * WIDE_BYTES)?
-    embed(w, stage_ids(ids)?, h, ids.len())?
+    let embedding = dense_matrix(w, "model.language_model.embed_tokens", 2048, 248320)?
+    embed(embedding, stage_ids(allocate(WINDOW * 4)?, ids)?, h, ids.len())?
     submit()?
     let gpu = Vec.filled<u8>(h.size, 0)
     download(h, mut gpu)?
@@ -41,12 +42,12 @@ priv fn check_numeric_edges() needs { Metal } fails { GpuError } {
     std.bytes.store_u32_le(mut rows.items, 234567 * 4, 0x3f800000)
     std.bytes.store_u32_le(mut rows.items, (248320 + 10) * 4, 0x7fc00000)
     upload(logits, rows)?
-    dispatch("dense_leaders", [logits, leaders], [], 485, 2, 32)?
-    dispatch("dense_argmax", [leaders, picks_out], [], 2, 1, 32)?
+    dispatch(K_DENSE_LEADERS, [logits, leaders], [], 485, 2, 32)?
+    dispatch(K_DENSE_ARGMAX, [leaders, picks_out], [], 2, 1, 32)?
     // MTL shared allocations start zeroed. Only channel zero's final tap is active.
     upload(norm, [0, 0, 178, 194])?
     upload(taps, [0, 0, 0, 0, 0, 0, 128, 63])?
-    dispatch("ple_conv", [h, gated, norm, taps, tail], [0, 1], 64, 1, 128)?
+    dispatch(K_PLE_CONV, [h, gated, norm, taps, tail], [0, 1], 64, 1, 128)?
     submit()?
     let data = Vec.filled<u8>(8, 0)
     download(picks_out, mut data)?
@@ -59,22 +60,35 @@ priv fn check_numeric_edges() needs { Metal } fails { GpuError } {
     }
 }
 
+// Instrument the real loop, not tokenizer, request buffers or HTTP callbacks.
+// Keep the allocation gate out of the server's error and disconnect paths.
+priv fn check_budget(e: Engine) fails { GpuError } {
+    if e.stats.steps == 0 || e.stats.heap_allocs != 0 || e.stats.heap_bytes != 0 || e.stats.buffer_copies != 0 {
+        fail GpuError { reason: "decode allocation budget exceeded: ${std.json.encode(e.stats)}" }
+    }
+}
+
 priv fn check_generation(mut e: Engine, t: Tokenizer)
     needs { Metal, Regex, std.sys.Stdio } fails { GpuError, std.sys.IoError } {
     let ids = encode(t, "The first ten prime numbers are")?
+    e.track_host = true
     let plain = generate(mut e, ids, 17, true)?
+    check_budget(e)?
     let warm = generate(mut e, ids, 17, true)?
+    check_budget(e)?
     if warm.cached == 0 || !std.slice.eq(plain.tokens, warm.tokens) {
         fail GpuError { reason: "prefix reuse changed the greedy result" }
     }
     reset(mut e)
     e.window = 1
     let serial = generate(mut e, ids, 17, true)?
+    check_budget(e)?
     if !std.slice.eq(plain.tokens, serial.tokens) { fail GpuError { reason: "batched prefill disagrees with serial" } }
     reset(mut e)
     e.window = WINDOW
     e.mtp = true
     let draft = generate(mut e, ids, 17, true)?
+    check_budget(e)?
     if draft.drafted == 0 || !std.slice.eq(plain.tokens, draft.tokens) {
         fail GpuError { reason: "MTP disagrees with greedy decode" }
     }
@@ -95,10 +109,10 @@ priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, 
     let check = mode == "check" && n == 2
     let tokenize = mode == "tokenize" && n == 3
     let server = mode == "serve" && (n == 3 || (n == 4 && args[3] == "mtp"))
-    let generate_text = (mode == "generate" || mode == "profile" || mode == "chat") &&
+    let generate_text = (mode == "generate" || mode == "profile" || mode == "host" || mode == "chat") &&
         (n == 4 || (n == 5 && args[4] == "mtp"))
     if !check && !tokenize && !server && !generate_text {
-        std.sys.Stdio.eprintln("usage: bloodflow check MODEL | tokenize MODEL TEXT | serve MODEL PORT [mtp] | {generate|chat|profile} MODEL TEXT TOKENS [mtp]")
+        std.sys.Stdio.eprintln("usage: bloodflow check MODEL | tokenize MODEL TEXT | serve MODEL PORT [mtp] | {generate|chat|profile|host} MODEL TEXT TOKENS [mtp]")
         return 2
     }
     let dir = args[1]
@@ -109,6 +123,7 @@ priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, 
     }
     if Metal.open() == 0 { fail GpuError { reason: "cannot initialise Metal" } }
     defer Metal.close()
+    bind_pipelines()?
     let w = load_weights(dir)?
     if check {
         check_numeric_edges()?
@@ -126,12 +141,15 @@ priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, 
             chat_tokens(t, [Message { role: "user", content: args[2].clone() }])?
         } else { encode(t, args[2])? }
         let limit = number(args[3], 8192)?
-        if mode == "profile" {
-            let _ = generate(mut e, ids, 2, true)?
+        if mode == "profile" || mode == "host" {
+            let warm: u64 = if mode == "host" { 8 } else { 2 }
+            let _ = generate(mut e, ids, std.num.min(warm, limit), true)?
             reset(mut e)
-            e.profiling = true
+            e.profiling = mode == "profile"
+            e.track_host = mode == "host"
         }
-        let result = generate(mut e, ids, limit, false)?
+        let result = generate(mut e, ids, limit, e.track_host)?
+        if e.track_host { std.sys.Stdio.eprintln(std.json.encode(e.stats)) }
         std.sys.Stdio.write_out("${decode(t, result.tokens)?}\n")?
         std.sys.Stdio.eprintln(std.json.encode(result))
         if e.profiling {

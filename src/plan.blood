@@ -1,0 +1,76 @@
+namespace bloodflow
+
+priv enum Attention {
+    Delta(GdnPlan),
+    Indexed { weights: IndexedPlan, kv: Buf },
+}
+
+priv struct LayerPlan {
+    before_attention: HyperPlan
+    attention: Attention
+    before_mlp: HyperPlan
+    mlp: MoePlan
+}
+
+priv struct DraftPlan {
+    norm_embedding: Buf
+    norm_hidden: Buf
+    embedding: DenseMatrix
+    hidden: DenseMatrix
+    mixer: HyperPlan
+    ids: Buf
+}
+
+priv struct GraphPlan {
+    embedding: DenseMatrix
+    layers: Vec<LayerPlan>
+    ple: PlePlan
+    mixer: HyperPlan
+    head: DenseMatrix
+    ids: Buf
+    draft: Option<DraftPlan>
+}
+
+priv const LAYERS: u64 = 40
+
+// Numeric views outlive the name index: Metal owns all maps until session close.
+priv fn bind_graph(w: Weights, capacity: u64, mtp: bool) -> GraphPlan needs { Metal } fails { GpuError } {
+    let count = if mtp { LAYERS + 1 } else { LAYERS }
+    let layers = Vec.with_capacity<LayerPlan>(count)
+    for i in 0..count {
+        let draft = i == LAYERS
+        let root = if draft { "mtp.layers.0" } else { "model.language_model.layers.$i" }
+        let attention = if draft || i % 4 == 3 {
+            Attention.Indexed {
+                weights: bind_indexed(w, "$root.self_attn")?,
+                kv: allocate(indexed_floats(capacity) * 4)?,
+            }
+        } else {
+            Attention.Delta(bind_gdn(w, "$root.linear_attn")?)
+        }
+        layers.push(LayerPlan {
+            before_attention: bind_hyper(w, "$root.attn_hyper_connection", false)?,
+            attention,
+            before_mlp: bind_hyper(w, "$root.mlp_hyper_connection", false)?,
+            mlp: bind_moe(w, "$root.mlp", i, draft)?,
+        })
+    }
+    // During prefill both embeddings are encoded before the same submission.
+    let draft: Option<DraftPlan> = if mtp {
+        .Some(DraftPlan {
+            norm_embedding: tensor(w, "mtp.pre_fc_norm_embedding.weight")?,
+            norm_hidden: tensor(w, "mtp.pre_fc_norm_hidden.weight")?,
+            embedding: dense_matrix(w, "mtp.fc_embedding", 2048, 2048)?,
+            hidden: dense_matrix(w, "mtp.fc_hidden", 2048, 2048)?,
+            mixer: bind_hyper(w, "mtp.hyper_connection_mixer", true)?,
+            ids: allocate(WINDOW * 4)?,
+        })
+    } else { .None }
+    GraphPlan {
+        embedding: dense_matrix(w, "model.language_model.embed_tokens", 2048, 248320)?,
+        layers, ple: bind_ple(w)?,
+        mixer: bind_hyper(w, "model.language_model.hyper_connection_mixer", true)?,
+        head: dense_matrix(w, "lm_head", 2048, 248320)?,
+        ids: allocate(WINDOW * 4)?, draft,
+    }
+}

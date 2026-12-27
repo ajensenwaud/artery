@@ -1,48 +1,76 @@
 namespace bloodflow
 
-// Slots [0, 8*rows) are in token/rank order. Each token's shared expert follows
-// in [8*rows, 9*rows), so both paths can use the same final reduction.
-pub fn moe(w: Weights, mut a: Arena, stem: str, sidecar: Buf, x: Buf, y: Buf, rows: u64, draft: bool)
-    needs { Metal } fails { GpuError } {
-    if rows == 0 || rows > 32 || x.size < rows * 2048 * 4 || y.size < rows * 2048 * 4 {
-        fail GpuError { reason: "invalid MoE activation shape: $stem" }
-    }
-    let logits = scratch(mut a, rows * 256)?
-    let shared = scratch(mut a, rows)?
-    let picks = scratch(mut a, rows * 9)?
-    let weights = scratch(mut a, rows * 9)?
-    project(w, "$stem.gate", x, logits, rows, 2048, 256)?
-    project(w, "$stem.shared_expert_gate", x, shared, rows, 2048, 1)?
-    let routed = (rows * 8).to_u32()
-    dispatch("moe_route", [logits, shared, picks, weights], [routed], rows, 1, 32)?
+priv enum MoeExperts {
+    Draft { gu: Buf, down: Buf, shared_gate: DenseMatrix, shared_up: DenseMatrix, shared_down: DenseMatrix },
+    Target { packed: Buf },
+}
 
-    let act = scratch(mut a, rows * 9 * 512)?
-    let out = scratch(mut a, rows * 9 * 2048)?
-    if draft {
+pub struct MoePlan {
+    gate: DenseMatrix, shared_expert_gate: DenseMatrix, experts: MoeExperts,
+}
+
+pub fn bind_moe(w: Weights, stem: str, layer: u64, draft: bool) -> MoePlan fails { GpuError } {
+    let gate = dense_matrix(w, "$stem.gate", 2048, 256)?
+    let shared_expert_gate = dense_matrix(w, "$stem.shared_expert_gate", 2048, 1)?
+    let experts = if draft {
         let gu = tensor(w, "$stem.experts.gate_up_proj")?
         let down = tensor(w, "$stem.experts.down_proj")?
         if gu.size != 256 * 1024 * 2048 * 2 || down.size != 256 * 2048 * 512 * 2 {
             fail GpuError { reason: "expected packed BF16 draft experts: $stem" }
         }
-        dispatch("moe_draft_gate", [gu, x, picks, act], [], 128, rows * 8, 128)?
-        dispatch("moe_draft_down", [down, act, picks, out], [], 512, rows * 8, 128)?
-
-        let gate = scratch(mut a, rows * 512)?
-        let up = scratch(mut a, rows * 512)?
-        let shared_act = slice(act, rows * 8 * 512 * 4, rows * 512 * 4)?
-        let shared_out = slice(out, rows * 8 * 2048 * 4, rows * 2048 * 4)?
-        project(w, "$stem.shared_expert.gate_proj", x, gate, rows, 2048, 512)?
-        project(w, "$stem.shared_expert.up_proj", x, up, rows, 2048, 512)?
-        dispatch("moe_draft_shared", [gate, up, shared_act], [], 4, rows, 128)?
-        project(w, "$stem.shared_expert.down_proj", shared_act, shared_out, rows, 512, 2048)?
+        MoeExperts.Draft {
+            gu, down,
+            shared_gate: dense_matrix(w, "$stem.shared_expert.gate_proj", 2048, 512)?,
+            shared_up: dense_matrix(w, "$stem.shared_expert.up_proj", 2048, 512)?,
+            shared_down: dense_matrix(w, "$stem.shared_expert.down_proj", 512, 2048)?,
+        }
     } else {
-        // A projection has 64 blocks, each producing 128 integer dots and one scale.
-        // Gate and up run together; down reuses their partials after SwiGLU.
-        let partials = scratch(mut a, rows * 9 * 2 * 64 * 129)?
-        dispatch("moe_block", [sidecar, picks, x, partials], [routed, 0], 64, rows * 18, 256)?
-        dispatch("moe_finish", [sidecar, picks, partials, act], [routed, 0], 4, rows * 9, 32)?
-        dispatch("moe_block", [sidecar, picks, act, partials], [routed, 1], 64, rows * 9, 256)?
-        dispatch("moe_finish", [sidecar, picks, partials, out], [routed, 1], 16, rows * 9, 32)?
+        MoeExperts.Target { packed: sidecar(w, layer)? }
     }
-    dispatch("moe_mix", [out, weights, y], [routed], 16, rows, 128)?
+    MoePlan { gate, shared_expert_gate, experts }
+}
+
+// Slots [0, 8*rows) are in token/rank order. Each token's shared expert follows
+// in [8*rows, 9*rows), so both paths can use the same final reduction.
+pub fn moe(p: MoePlan, mut a: Arena, x: Buf, y: Buf, rows: u64)
+    needs { Metal } fails { GpuError } {
+    if rows == 0 || rows > 32 || x.size < rows * 2048 * 4 || y.size < rows * 2048 * 4 {
+        fail GpuError { reason: "invalid MoE activation shape" }
+    }
+    let logits = scratch(mut a, rows * 256)?
+    let shared = scratch(mut a, rows)?
+    let picks = scratch(mut a, rows * 9)?
+    let weights = scratch(mut a, rows * 9)?
+    project(p.gate, x, logits, rows)?
+    project(p.shared_expert_gate, x, shared, rows)?
+    let routed = (rows * 8).to_u32()
+    dispatch(K_MOE_ROUTE, [logits, shared, picks, weights], [routed], rows, 1, 32)?
+
+    let act = scratch(mut a, rows * 9 * 512)?
+    let out = scratch(mut a, rows * 9 * 2048)?
+    match p.experts {
+        .Draft { gu, down, shared_gate, shared_up, shared_down } => {
+            dispatch(K_MOE_DRAFT_GATE, [gu, x, picks, act], [], 128, rows * 8, 128)?
+            dispatch(K_MOE_DRAFT_DOWN, [down, act, picks, out], [], 512, rows * 8, 128)?
+
+            let gate = scratch(mut a, rows * 512)?
+            let up = scratch(mut a, rows * 512)?
+            let shared_act = slice(act, rows * 8 * 512 * 4, rows * 512 * 4)?
+            let shared_out = slice(out, rows * 8 * 2048 * 4, rows * 2048 * 4)?
+            project(shared_gate, x, gate, rows)?
+            project(shared_up, x, up, rows)?
+            dispatch(K_MOE_DRAFT_SHARED, [gate, up, shared_act], [], 4, rows, 128)?
+            project(shared_down, shared_act, shared_out, rows)?
+        },
+        .Target { packed } => {
+            // A projection has 64 blocks, each producing 128 integer dots and one scale.
+            // Gate and up run together; down reuses their partials after SwiGLU.
+            let partials = scratch(mut a, rows * 9 * 2 * 64 * 129)?
+            dispatch(K_MOE_BLOCK, [packed, picks, x, partials], [routed, 0], 64, rows * 18, 256)?
+            dispatch(K_MOE_FINISH, [packed, picks, partials, act], [routed, 0], 4, rows * 9, 32)?
+            dispatch(K_MOE_BLOCK, [packed, picks, act, partials], [routed, 1], 64, rows * 9, 256)?
+            dispatch(K_MOE_FINISH, [packed, picks, partials, out], [routed, 1], 16, rows * 9, 32)?
+        },
+    }
+    dispatch(K_MOE_MIX, [out, weights, y], [routed], 16, rows, 128)?
 }

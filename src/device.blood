@@ -12,11 +12,12 @@ pub extern service Metal {
     fn time() -> u64 = "bf_time"
     fn alloc(size: u64) -> u64 = "bf_alloc"
     fn map(path: [u8], mut length: u64) -> u64 = "bf_map"
-    fn stage(data: [u8]) -> u64 = "bf_stage"
+    fn host_copy(src: Buf, dst: Buf) -> u8 = "bf_host_copy"
     fn download(b: Buf, mut data: [u8]) -> u8 = "bf_download"
     fn upload(b: Buf, data: [u8]) -> u8 = "bf_upload"
     fn blit(src: Buf, dst: Buf, zero: u8) -> u8 = "bf_blit"
-    fn dispatch(name: [u8], bufs: [Buf], args: [u32], gx: u64, gy: u64, threads: u64) -> u8 = "bf_dispatch"
+    fn pipeline(slot: u32, name: [u8]) -> u8 = "bf_pipeline"
+    fn dispatch(slot: u32, bufs: [Buf], args: [u32], gx: u64, gy: u64, threads: u64) -> u8 = "bf_dispatch"
     fn end(submit: u8) -> u8 = "bf_end"
 }
 
@@ -54,11 +55,9 @@ pub fn map_file(path: str) -> Buf needs { Metal } fails { GpuError } {
     Buf { id: id, offset: 0, size: size }
 }
 
-// Staged input lives until submit or discard. It never aliases reusable scratch.
-pub fn stage(data: [u8]) -> Buf needs { Metal } fails { GpuError } {
-    let id = Metal.stage(data)
-    if id == 0 { fail GpuError { reason: "failed to stage ${data.len()} bytes" } }
-    Buf { id: id, offset: 0, size: data.len() }
+// CPU copy from immutable mapped weights to an unused input slot, never GPU scratch.
+priv fn host_copy(src: Buf, dst: Buf) needs { Metal } fails { GpuError } {
+    if Metal.host_copy(src, dst) == 0 { fail GpuError { reason: "invalid host copy" } }
 }
 
 pub fn upload(b: Buf, data: [u8]) needs { Metal } fails { GpuError } {
@@ -77,10 +76,10 @@ pub fn clear_buffer(b: Buf) needs { Metal } fails { GpuError } {
     if Metal.blit(b, b, 1) == 0 { fail GpuError { reason: "cannot clear state" } }
 }
 
-pub fn dispatch(name: str, bufs: [Buf], args: [u32], gx: u64, gy: u64, threads: u64)
+priv fn dispatch(kernel: Kernel, bufs: [Buf], args: [u32], gx: u64, gy: u64, threads: u64)
     needs { Metal } fails { GpuError } {
-    if Metal.dispatch(name, bufs, args, gx, gy, threads) == 0 {
-        fail GpuError { reason: "Metal dispatch failed: $name ($gx x $gy, $threads threads)" }
+    if Metal.dispatch(kernel.slot, bufs, args, gx, gy, threads) == 0 {
+        fail GpuError { reason: "Metal dispatch failed: ${kernel.name} ($gx x $gy, $threads threads)" }
     }
 }
 

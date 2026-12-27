@@ -1,0 +1,50 @@
+namespace bloodflow
+
+// Slot numbers are private to Blood. The Metal bridge only stores and indexes handles.
+priv struct Kernel { slot: u32, name: str }
+
+priv const K_DENSE_ARGMAX: Kernel = Kernel { slot: 0, name: "dense_argmax" }
+priv const K_DENSE_BF16: Kernel = Kernel { slot: 1, name: "dense_bf16" }
+priv const K_DENSE_EMBED: Kernel = Kernel { slot: 2, name: "dense_embed" }
+priv const K_DENSE_LEADERS: Kernel = Kernel { slot: 3, name: "dense_leaders" }
+priv const K_DENSE_MIX: Kernel = Kernel { slot: 4, name: "dense_mix" }
+priv const K_DENSE_NORM: Kernel = Kernel { slot: 5, name: "dense_norm" }
+priv const K_DENSE_Q8: Kernel = Kernel { slot: 6, name: "dense_q8" }
+priv const K_DENSE_RESIDUAL: Kernel = Kernel { slot: 7, name: "dense_residual" }
+priv const K_DRAFT_ADD: Kernel = Kernel { slot: 8, name: "draft_add" }
+priv const K_DRAFT_COMPACT: Kernel = Kernel { slot: 9, name: "draft_compact" }
+priv const K_GDN_GATE: Kernel = Kernel { slot: 10, name: "gdn_gate" }
+priv const K_GDN_PREPARE: Kernel = Kernel { slot: 11, name: "gdn_prepare" }
+priv const K_GDN_RECUR: Kernel = Kernel { slot: 12, name: "gdn_recur" }
+priv const K_INDEXED_INDEX: Kernel = Kernel { slot: 13, name: "indexed_index" }
+priv const K_INDEXED_MERGE: Kernel = Kernel { slot: 14, name: "indexed_merge" }
+priv const K_INDEXED_PART: Kernel = Kernel { slot: 15, name: "indexed_part" }
+priv const K_INDEXED_POOL: Kernel = Kernel { slot: 16, name: "indexed_pool" }
+priv const K_INDEXED_QK: Kernel = Kernel { slot: 17, name: "indexed_qk" }
+priv const K_INDEXED_SCORES: Kernel = Kernel { slot: 18, name: "indexed_scores" }
+priv const K_INDEXED_SELECT: Kernel = Kernel { slot: 19, name: "indexed_select" }
+priv const K_MOE_BLOCK: Kernel = Kernel { slot: 20, name: "moe_block" }
+priv const K_MOE_DRAFT_DOWN: Kernel = Kernel { slot: 21, name: "moe_draft_down" }
+priv const K_MOE_DRAFT_GATE: Kernel = Kernel { slot: 22, name: "moe_draft_gate" }
+priv const K_MOE_DRAFT_SHARED: Kernel = Kernel { slot: 23, name: "moe_draft_shared" }
+priv const K_MOE_FINISH: Kernel = Kernel { slot: 24, name: "moe_finish" }
+priv const K_MOE_MIX: Kernel = Kernel { slot: 25, name: "moe_mix" }
+priv const K_MOE_ROUTE: Kernel = Kernel { slot: 26, name: "moe_route" }
+priv const K_PLE_CONV: Kernel = Kernel { slot: 27, name: "ple_conv" }
+priv const K_PLE_EXPAND: Kernel = Kernel { slot: 28, name: "ple_expand" }
+priv const K_PLE_GATE: Kernel = Kernel { slot: 29, name: "ple_gate" }
+
+priv fn bind_pipelines() needs { Metal } fails { GpuError } {
+    for k in [
+        K_DENSE_ARGMAX, K_DENSE_BF16, K_DENSE_EMBED, K_DENSE_LEADERS,
+        K_DENSE_MIX, K_DENSE_NORM, K_DENSE_Q8, K_DENSE_RESIDUAL,
+        K_DRAFT_ADD, K_DRAFT_COMPACT, K_GDN_GATE, K_GDN_PREPARE,
+        K_GDN_RECUR, K_INDEXED_INDEX, K_INDEXED_MERGE, K_INDEXED_PART,
+        K_INDEXED_POOL, K_INDEXED_QK, K_INDEXED_SCORES, K_INDEXED_SELECT,
+        K_MOE_BLOCK, K_MOE_DRAFT_DOWN, K_MOE_DRAFT_GATE, K_MOE_DRAFT_SHARED,
+        K_MOE_FINISH, K_MOE_MIX, K_MOE_ROUTE, K_PLE_CONV,
+        K_PLE_EXPAND, K_PLE_GATE,
+    ] {
+        if Metal.pipeline(k.slot, k.name) == 0 { fail GpuError { reason: "cannot bind ${k.name}" } }
+    }
+}

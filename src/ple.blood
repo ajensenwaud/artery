@@ -3,6 +3,27 @@ namespace bloodflow
 priv const PLE_ROOT: str = "model.language_model.layers.1.ple"
 priv const PLE_EOS: u32 = 248044
 priv const PLE_SHARD_ROWS: u64 = 1250028
+priv const PLE_SHARDS: u64 = 128
+priv const PLE_ROWS: u64 = WINDOW
+priv const PLE_ROW_BYTES: u64 = 16 * 128
+
+pub struct PlePlan {
+    mul: Vec<u64>,
+    sizes: Vec<u64>,
+    offsets: Vec<u64>,
+    shards: Vec<Buf>,
+    staging: Buf,
+    scale: Buf,
+    key: DenseMatrix,
+    value: DenseMatrix,
+    norm_key: Buf,
+    norm_query: Buf,
+    norm_conv: Buf,
+    conv: Buf
+}
+
+@derive(Copy)
+priv struct PleHistory { previous: u32, older: u32 }
 
 priv fn ple_tensor(w: Weights, name: str, size: u64) -> Buf fails { GpuError } {
     let b = tensor(w, "$PLE_ROOT.$name")?
@@ -19,76 +40,102 @@ priv fn ple_vector(w: Weights, name: str, count: u64) -> Vec<u64> needs { Metal 
     values
 }
 
-priv fn ple_ids(mul: [u64], sizes: [u64], offsets: [u64], history: [u32], tokens: [u32]) -> Vec<u64>
-    fails { GpuError } {
+priv fn ple_validate(mul: [u64], sizes: [u64], offsets: [u64]) fails { GpuError } {
     // For this checkpoint all three products fit in positive signed 64 bits.
+    if mul.len() != 3 || sizes.len() != 16 || offsets.len() != 16 {
+        fail GpuError { reason: "invalid PLE metadata lengths" }
+    }
     for m in mul {
         if m == 0 || m > 0x7fffffffffffffff / 248320 { fail GpuError { reason: "invalid PLE multiplier" } }
     }
+    let total = PLE_SHARDS * PLE_SHARD_ROWS
     for h in 0..16 {
-        if sizes[h] == 0 || sizes[h] > 128 * PLE_SHARD_ROWS || offsets[h] > 128 * PLE_SHARD_ROWS - sizes[h] {
+        if sizes[h] == 0 || sizes[h] > total || offsets[h] > total - sizes[h] {
             fail GpuError { reason: "invalid PLE head range" }
         }
     }
-    let n = history.len()
-    let prev = if n > 0 { history[n - 1] } else { PLE_EOS }
-    let older = if n > 1 { history[n - 2] } else { PLE_EOS }
-    let ids = Vec.with_capacity<u64>(tokens.len() * 16)
-    for token in tokens {
-        if token >= 248320 || prev >= 248320 || older >= 248320 { fail GpuError { reason: "invalid PLE token" } }
-        // EOS can finish an n-gram but the next n-gram cannot cross it.
-        if prev == PLE_EOS { older = PLE_EOS }
-        let pair = (mul[0] * token.to_u64()) ^ (mul[1] * prev.to_u64())
-        let triple = pair ^ (mul[2] * older.to_u64())
-        for h in 0..16 {
-            let hash = if h < 8 { pair } else { triple }
-            ids.push(offsets[h] + hash % sizes[h])
-        }
-        older = prev
-        prev = token
-    }
-    ids
 }
 
-priv fn ple_lookup(w: Weights, history: [u32], tokens: [u32], out: Buf) needs { Metal } fails { GpuError } {
+pub fn bind_ple(w: Weights) -> PlePlan needs { Metal } fails { GpuError } {
     let mul = ple_vector(w, "layer_multipliers", 3)?
     let sizes = ple_vector(w, "ngram_heads_vocab_sizes", 16)?
     let offsets = ple_vector(w, "ngram_heads_offsets", 16)?
-    let ids = ple_ids(mul, sizes, offsets, history, tokens)?
-    // The FP8 table spans 128 shards. Stage only the selected 128-byte rows.
+    ple_validate(mul, sizes, offsets)?
     let table = "ple_embedding.ngram_embedding"
-    let bytes = Vec.filled<u8>(ids.len() * 128, 0)
-    for i in 0..ids.len() {
-        let shard = ids[i] / PLE_SHARD_ROWS
-        let part = ple_tensor(w, "$table.shard_$shard.weight", PLE_SHARD_ROWS * 128)?
-        let row = slice(part, (ids[i] % PLE_SHARD_ROWS) * 128, 128)?
-        download(row, mut bytes.slice_mut(i * 128, (i + 1) * 128))?
+    let shards = Vec.with_capacity<Buf>(PLE_SHARDS)
+    for shard in 0..PLE_SHARDS {
+        shards.push(ple_tensor(w, "$table.shard_$shard.weight", PLE_SHARD_ROWS * 128)?)
     }
-    let data = stage(bytes)?
-    let scale = ple_tensor(w, "$table.weight_scale", 2)?
-    dispatch("ple_expand", [data, scale, out], [], tokens.len() * 8, 1, 256)?
+    PlePlan {
+        mul: mul, sizes: sizes, offsets: offsets, shards: shards,
+        staging: allocate(PLE_ROWS * PLE_ROW_BYTES)?,
+        scale: ple_tensor(w, "$table.weight_scale", 2)?,
+        key: dense_matrix(w, "$PLE_ROOT.key_proj", 2048, 8192)?,
+        value: dense_matrix(w, "$PLE_ROOT.value_proj", 2048, 2048)?,
+        norm_key: ple_tensor(w, "norm_key.weight", 8192 * 2)?,
+        norm_query: ple_tensor(w, "norm_query.weight", 8192 * 2)?,
+        norm_conv: ple_tensor(w, "norm_conv.weight", 8192 * 2)?,
+        conv: ple_tensor(w, "conv1d.weight", 8192 * 4 * 2)?
+    }
 }
 
-pub fn ple(w: Weights, mut a: Arena, hidden: Buf, tail: Buf, history: [u32], tokens: [u32])
+priv fn ple_ids(mul: [u64], sizes: [u64], offsets: [u64], mut history: PleHistory, token: u32, mut ids: [u64])
+    fails { GpuError } {
+    if token >= 248320 || history.previous >= 248320 || history.older >= 248320 {
+        fail GpuError { reason: "invalid PLE token" }
+    }
+    // EOS can finish an n-gram but the next n-gram cannot cross it.
+    if history.previous == PLE_EOS { history.older = PLE_EOS }
+    let pair = (mul[0] * token.to_u64()) ^ (mul[1] * history.previous.to_u64())
+    let triple = pair ^ (mul[2] * history.older.to_u64())
+    for h in 0..16 {
+        let hash = if h < 8 { pair } else { triple }
+        ids[h] = offsets[h] + hash % sizes[h]
+    }
+    history.older = history.previous
+    history.previous = token
+}
+
+// Two speculative calls in one submission must not overwrite each other's input.
+priv fn ple_stage(staging: Buf, slot: u64, rows: u64) -> Buf fails { GpuError } {
+    if rows == 0 || rows > PLE_ROWS || slot > PLE_ROWS - rows {
+        fail GpuError { reason: "invalid PLE staging range" }
+    }
+    slice(staging, slot * PLE_ROW_BYTES, rows * PLE_ROW_BYTES)?
+}
+
+priv fn ple_lookup(p: PlePlan, previous: u32, older: u32, tokens: [u32], data: Buf, out: Buf)
     needs { Metal } fails { GpuError } {
+    let history = PleHistory { previous: previous, older: older }
+    let ids: [u64; 16] = [0; 16]
+    for i in 0..tokens.len() {
+        ple_ids(p.mul, p.sizes, p.offsets, mut history, tokens[i], mut ids)?
+        for h in 0..16 {
+            let shard = p.shards[ids[h] / PLE_SHARD_ROWS]
+            let row = slice(shard, (ids[h] % PLE_SHARD_ROWS) * 128, 128)?
+            host_copy(row, slice(data, i * PLE_ROW_BYTES + h * 128, 128)?)?
+        }
+    }
+    dispatch(K_PLE_EXPAND, [data, p.scale, out], [], tokens.len() * 8, 1, 256)?
+}
+
+pub fn ple(p: PlePlan, mut a: Arena, hidden: Buf, tail: Buf, pos: u64, previous: u32, older: u32,
+    tokens: [u32], slot: u64) needs { Metal } fails { GpuError } {
     let rows = tokens.len()
-    if rows == 0 || rows > 32 || hidden.size < rows * 8192 * 4 || tail.size < 9 * 8192 * 4 {
+    let data = ple_stage(p.staging, slot, rows)?
+    if hidden.size < rows * 8192 * 4 || tail.size < 9 * 8192 * 4 {
         fail GpuError { reason: "invalid PLE shape" }
     }
     let x = scratch(mut a, rows * 2048)?
     let key = scratch(mut a, rows * 8192)?
     let value = scratch(mut a, rows * 2048)?
     let normed = scratch(mut a, rows * 8192)?
-    ple_lookup(w, history, tokens, x)?
-    project(w, "$PLE_ROOT.key_proj", x, key, rows, 2048, 8192)?
-    project(w, "$PLE_ROOT.value_proj", x, value, rows, 2048, 2048)?
-    let kn = ple_tensor(w, "norm_key.weight", 8192 * 2)?
-    let qn = ple_tensor(w, "norm_query.weight", 8192 * 2)?
-    let cn = ple_tensor(w, "norm_conv.weight", 8192 * 2)?
-    let conv = ple_tensor(w, "conv1d.weight", 8192 * 4 * 2)?
+    ple_lookup(p, previous, older, tokens, data, x)?
+    project(p.key, x, key, rows)?
+    project(p.value, x, value, rows)?
     // Gate replaces key with the gated value. The tail is a ring indexed by absolute token position.
-    dispatch("ple_gate", [key, hidden, value, kn, qn, cn, normed], [], 4, rows, 256)?
-    dispatch("ple_conv", [hidden, key, normed, conv, tail], [history.len().to_u32(), rows.to_u32()],
+    dispatch(K_PLE_GATE, [key, hidden, value, p.norm_key, p.norm_query, p.norm_conv, normed], [], 4, rows, 256)?
+    dispatch(K_PLE_CONV, [hidden, key, normed, p.conv, tail], [pos.to_u32(), rows.to_u32()],
         64, std.num.min(3, rows), 128)?
 }
 
@@ -96,15 +143,53 @@ test "PLE bigrams and trigrams across chunks and EOS" {
     let mul: [u64; 3] = [23703573157769, 20109073645365, 8052911324071]
     let sizes: [u64; 16] = [10000019, 10000079, 10000103, 10000121, 10000139, 10000141, 10000169, 10000189,
         10000223, 10000229, 10000247, 10000253, 10000261, 10000271, 10000303, 10000339]
-    let offsets = Vec.filled<u64>(16, 0)
+    let offsets: [u64; 16] = [0; 16]
     for i in 1..16 { offsets[i] = offsets[i - 1] + sizes[i - 1] }
-    let ids = ple_ids(mul, sizes, offsets, [], [42, 311, PLE_EOS, 19])?
+    ple_validate(mul, sizes, offsets)?
+    let history = PleHistory { previous: PLE_EOS, older: PLE_EOS }
+    let ids: [u64; 16] = [0; 16]
+    ple_ids(mul, sizes, offsets, mut history, 42, mut ids)?
     assert ids[0] == 5998820 && ids[8] == 89619142
-    assert ids[23] == 78580202 && ids[31] == 159639478
-    assert ids[32] == 9969270 && ids[40] == 81001580
-    assert ids[48] == 4305053 && ids[63] == 155725076
-    let split = ple_ids(mul, sizes, offsets, [42], [311, PLE_EOS, 19])?
-    for i in 0..split.len() { assert split[i] == ids[i + 16] }
-    let reset = ple_ids(mul, sizes, offsets, [311, PLE_EOS], [19])?
-    for i in 0..16 { assert reset[i] == ids[i + 48] }
+    let split = PleHistory { previous: 42, older: PLE_EOS }
+    let other: [u64; 16] = [0; 16]
+    let tokens: [u32; 3] = [311, PLE_EOS, 19]
+    for token in tokens {
+        ple_ids(mul, sizes, offsets, mut history, token, mut ids)?
+        ple_ids(mul, sizes, offsets, mut split, token, mut other)?
+        for i in 0..16 { assert other[i] == ids[i] }
+        if token == 311 { assert ids[7] == 78580202 && ids[15] == 159639478 }
+        if token == PLE_EOS { assert ids[0] == 9969270 && ids[8] == 81001580 }
+    }
+    assert ids[0] == 4305053 && ids[15] == 155725076
+    let reset = PleHistory { previous: PLE_EOS, older: 311 }
+    ple_ids(mul, sizes, offsets, mut reset, 19, mut other)?
+    for i in 0..16 { assert other[i] == ids[i] }
+    assert (try ple_ids(mul, sizes, offsets, mut reset, 248320, mut other)).is_err()
+}
+
+test "PLE rejects invalid multipliers and shard ranges" {
+    let sizes: [u64; 16] = [1; 16]
+    let offsets: [u64; 16] = [0; 16]
+    offsets[15] = PLE_SHARDS * PLE_SHARD_ROWS - 1
+    ple_validate([1, 1, 1], sizes, offsets)?
+    assert (try ple_validate([1, 1], sizes, offsets)).is_err()
+    assert (try ple_validate([1, 0, 1], sizes, offsets)).is_err()
+    assert (try ple_validate([1, 1, std.u64.MAX], sizes, offsets)).is_err()
+    sizes[15] = 2
+    assert (try ple_validate([1, 1, 1], sizes, offsets)).is_err()
+    sizes[15] = 0
+    assert (try ple_validate([1, 1, 1], sizes, offsets)).is_err()
+}
+
+test "PLE staging slots are disjoint and bounded in token rows" {
+    let b = Buf { id: 1, offset: 256, size: 32 * 2048 }
+    let first = ple_stage(b, 0, 1)?
+    let second = ple_stage(b, 1, 31)?
+    assert first.offset == b.offset && first.size == 2048
+    assert second.offset == first.offset + first.size && second.size == 31 * 2048
+    assert ple_stage(b, 0, 32)?.size == b.size
+    assert (try ple_stage(b, 0, 0)).is_err()
+    assert (try ple_stage(b, 1, 32)).is_err()
+    assert (try ple_stage(b, std.u64.MAX, 1)).is_err()
+    assert (try ple_stage(b, 0, std.u64.MAX)).is_err()
 }

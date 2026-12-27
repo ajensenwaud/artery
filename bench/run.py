@@ -26,8 +26,8 @@ REFERENCE_ENV = dict.fromkeys(('TF_WO_SPLIT', 'TF_QWEN4_EXPERT_BLOCKS', 'TF_QWEN
 HOST = '127.0.0.1'
 
 
-def launch(label, mode, args):
-    command = [BINARIES[label], 'serve', str(args.model)]
+def launch(label, mode, args, *, binary=None):
+    command = [str(binary or BINARIES[label]), 'serve', str(args.model)]
     if label == 'bloodflow':
         return command + [str(args.port)] + (['mtp'] if mode == 'mtp' else []), None
     command += ['--name', 'qwen4', '--host', HOST, '--port', str(args.port), '--context', '8192',
@@ -49,8 +49,8 @@ def healthy(port):
 
 
 @contextmanager
-def serve(label, mode, args, name):
-    command, env = launch(label, mode, args)
+def serve(label, mode, args, name, *, binary=None):
+    command, env = launch(label, mode, args, binary=binary)
     path = args.output / f'{name}.log'
     with socket.socket() as probe:
         if probe.connect_ex((HOST, args.port)) == 0:

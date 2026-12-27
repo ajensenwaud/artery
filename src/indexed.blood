@@ -13,7 +13,28 @@ priv fn indexed_gamma(w: Weights, name: str, width: u64) -> Buf fails { GpuError
     gamma
 }
 
-priv fn indexed_blocks(w: Weights, mut a: Arena, stem: str, x: Buf, cache: Buf,
+pub struct IndexedPlan {
+    q: DenseMatrix, k: DenseMatrix, v: DenseMatrix,
+    q_norm: Buf, k_norm: Buf,
+    index_qk: DenseMatrix, index_q_norm: Buf, index_k_norm: Buf,
+    out_proj: DenseMatrix,
+}
+
+pub fn bind_indexed(w: Weights, stem: str) -> IndexedPlan fails { GpuError } {
+    IndexedPlan {
+        q: dense_matrix(w, "$stem.q_proj", 2048, 8192)?,
+        k: dense_matrix(w, "$stem.k_proj", 2048, 512)?,
+        v: dense_matrix(w, "$stem.v_proj", 2048, 512)?,
+        q_norm: indexed_gamma(w, "$stem.q_norm.weight", 256)?,
+        k_norm: indexed_gamma(w, "$stem.k_norm.weight", 256)?,
+        index_qk: dense_matrix(w, "$stem.indexer.index_qk_proj", 2048, 640)?,
+        index_q_norm: indexed_gamma(w, "$stem.indexer.q_layernorm.weight", 128)?,
+        index_k_norm: indexed_gamma(w, "$stem.indexer.k_layernorm.weight", 128)?,
+        out_proj: dense_matrix(w, "$stem.o_proj", 4096, 2048)?,
+    }
+}
+
+priv fn indexed_blocks(p: IndexedPlan, mut a: Arena, x: Buf, cache: Buf,
                        pos: u64, rows: u64, capacity: u64) -> Buf needs { Metal } fails { GpuError } {
     // Dense rows never read the block list. Still build their keys if a later
     // row could use sparse attention.
@@ -21,27 +42,25 @@ priv fn indexed_blocks(w: Weights, mut a: Arena, stem: str, x: Buf, cache: Buf,
     let raw = slice(cache, capacity * 4096, capacity * 512)?
     let pooled = slice(cache, capacity * 4608, (capacity / 4) * 512)?
     let qk = scratch(mut a, rows * 640)?
-    project(w, "$stem.indexer.index_qk_proj", x, qk, rows, 2048, 640)?
-    let qn = indexed_gamma(w, "$stem.indexer.q_layernorm.weight", 128)?
-    dispatch("indexed_index", [qk, raw, qn], [pos.to_u32()], 5, rows, 32)?
+    project(p.index_qk, x, qk, rows)?
+    dispatch(K_INDEXED_INDEX, [qk, raw, p.index_q_norm], [pos.to_u32()], 5, rows, 32)?
 
     // A rollback can cut through a block. Rebuild it only when complete.
     let blocks = (pos + rows) / 4
     let first = pos / 4
     if blocks > first {
-        let kn = indexed_gamma(w, "$stem.indexer.k_layernorm.weight", 128)?
-        dispatch("indexed_pool", [raw, pooled, kn], [first.to_u32()], blocks - first, 1, 32)?
+        dispatch(K_INDEXED_POOL, [raw, pooled, p.index_k_norm], [first.to_u32()], blocks - first, 1, 32)?
     }
     if blocks <= 512 { return scratch(mut a, 1)? }
     let scores = scratch(mut a, rows * blocks)?
     let chosen = scratch(mut a, rows * 512)?
     let args = [pos.to_u32(), blocks.to_u32()]
-    dispatch("indexed_scores", [qk, pooled, scores], args, (blocks + 3) / 4, rows, 128)?
-    dispatch("indexed_select", [scores, chosen], args, 1, rows, 256)?
+    dispatch(K_INDEXED_SCORES, [qk, pooled, scores], args, (blocks + 3) / 4, rows, 128)?
+    dispatch(K_INDEXED_SELECT, [scores, chosen], args, 1, rows, 256)?
     chosen
 }
 
-pub fn indexed(w: Weights, mut a: Arena, stem: str, x: Buf, y: Buf, cache: Buf,
+pub fn indexed(p: IndexedPlan, mut a: Arena, x: Buf, y: Buf, cache: Buf,
                pos: u64, rows: u64, capacity: u64) needs { Metal } fails { GpuError } {
     if rows == 0 || rows > 32 || capacity > 1048576 || pos > capacity || rows > capacity - pos {
         fail GpuError { reason: "invalid indexed attention span" }
@@ -51,13 +70,11 @@ pub fn indexed(w: Weights, mut a: Arena, stem: str, x: Buf, y: Buf, cache: Buf,
     let values = slice(cache, capacity * 2048, capacity * 2048)?
     let k = slice(keys, pos * 2048, rows * 2048)?
     let v = slice(values, pos * 2048, rows * 2048)?
-    project(w, "$stem.q_proj", x, qg, rows, 2048, 8192)?
-    project(w, "$stem.k_proj", x, k, rows, 2048, 512)?
-    project(w, "$stem.v_proj", x, v, rows, 2048, 512)?
-    let qn = indexed_gamma(w, "$stem.q_norm.weight", 256)?
-    let kn = indexed_gamma(w, "$stem.k_norm.weight", 256)?
-    dispatch("indexed_qk", [qg, k, qn, kn], [pos.to_u32()], 18, rows, 32)?
-    let chosen = indexed_blocks(w, mut a, stem, x, cache, pos, rows, capacity)?
+    project(p.q, x, qg, rows)?
+    project(p.k, x, k, rows)?
+    project(p.v, x, v, rows)?
+    dispatch(K_INDEXED_QK, [qg, k, p.q_norm, p.k_norm], [pos.to_u32()], 18, rows, 32)?
+    let chosen = indexed_blocks(p, mut a, x, cache, pos, rows, capacity)?
 
     // At most 2048 selected tokens plus three unpooled tail tokens. A part
     // holds a 256-wide numerator, softmax maximum and denominator.
@@ -66,7 +83,7 @@ pub fn indexed(w: Weights, mut a: Arena, stem: str, x: Buf, y: Buf, cache: Buf,
     let partial = scratch(mut a, rows * 16 * parts * 258)?
     let gated = scratch(mut a, rows * 4096)?
     let args = [pos.to_u32(), parts.to_u32()]
-    dispatch("indexed_part", [qg, keys, values, chosen, partial], args, parts * 16, rows, 256)?
-    dispatch("indexed_merge", [qg, partial, gated], args, 16, rows, 256)?
-    project(w, "$stem.o_proj", gated, y, rows, 4096, 2048)?
+    dispatch(K_INDEXED_PART, [qg, keys, values, chosen, partial], args, parts * 16, rows, 256)?
+    dispatch(K_INDEXED_MERGE, [qg, partial, gated], args, 16, rows, 256)?
+    project(p.out_proj, gated, y, rows)?
 }

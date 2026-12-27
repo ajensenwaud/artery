@@ -9,8 +9,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 if __package__:
-    from . import paired, protocol, run, speed
+    from . import host, paired, protocol, run, speed
 else:
+    import host
     import paired
     import protocol
     import run
@@ -78,6 +79,25 @@ class SpeedTests(unittest.TestCase):
             self.assertEqual(speed.summary(r)['median_prefill_tps'], r['samples']['cold0']['prompt_tokens'] / 0.25)
             self.assertEqual(speed.summary(r)['median_decode_tps'], 3.5)
             self.assertEqual(speed.summary(r)['median_end_to_end_tps'], 8 / 3)
+
+    def test_host_builds_must_match_tokens_drafts_and_prefix(self):
+        first = self.benchmark()
+        mtp = self.benchmark(mode='mtp')
+        for trial in (first, mtp):
+            trial['samples']['resume']['cached_tokens'] = trial['samples']['prefix']['prompt_tokens']
+        host.validate(mtp, first, mtp)
+        for field in ('accepted', 'token_ids', 'cached_tokens'):
+            changed = deepcopy(mtp)
+            sample = changed['samples']['resume']
+            if field == 'token_ids':
+                sample[field][1] += 1
+                sample['token_sha256'] = protocol.token_sha(sample[field])
+            elif field == 'accepted':
+                sample[field] += 1
+            else:
+                sample[field] -= 1
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                host.validate(changed, first, mtp)
 
     def test_drift_is_reported_not_discarded(self):
         ref, bf = self.benchmark('reference'), self.benchmark()

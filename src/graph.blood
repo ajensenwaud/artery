@@ -1,12 +1,14 @@
 namespace bloodflow
 
-pub fn stage_ids(ids: [u32]) -> Buf needs { Metal } fails { GpuError } {
-    let data = std.bytes.Bytes.with_capacity(4 * ids.len())
-    for id in ids {
-        if id >= 248320 { fail GpuError { reason: "token $id outside Qwen4 vocabulary" } }
-        data.push_u32_le(id)
+priv fn stage_ids(slot: Buf, ids: [u32]) -> Buf needs { Metal } fails { GpuError } {
+    let data: [u8; 128] = [0; 128]
+    if ids.len() == 0 || ids.len() > data.len() / 4 { fail GpuError { reason: "invalid embedding batch" } }
+    for i in 0..ids.len() {
+        if ids[i] >= 248320 { fail GpuError { reason: "token outside Qwen4 vocabulary" } }
+        std.bytes.store_u32_le_slice(mut data, 4 * i, ids[i])
     }
-    stage(data)?
+    upload(slot, data[..ids.len() * 4])?
+    slot
 }
 
 // Profiling alone inserts fences between operator families. Regular inference
@@ -21,25 +23,27 @@ priv fn mark(mut e: Engine, section: u64, start: u64) -> u64 needs { Metal } fai
 
 priv fn block(mut e: Engine, mut a: Arena, h: Buf, pos: u64, rows: u64, layer: u64,
               draft: bool, verify: bool, finish: bool) needs { Metal } fails { GpuError } {
-    let root = if draft { "mtp.layers.0" } else { "model.language_model.layers.$layer" }
+    let p = e.plan.layers[layer]
     let base = a.used
     let mixed = scratch(mut a, rows * 2048)?
     let branch = scratch(mut a, rows * 2048)?
     let inject = scratch(mut a, rows * 4)?
     let temp = a.used
     let start = if e.profiling { Metal.time() } else { 0u64 }
-    hyper(e.w, mut a, "$root.attn_hyper_connection", h, mixed, inject, rows, false)?
+    hyper(p.before_attention, mut a, h, mixed, inject, rows)?
     start = mark(mut e, 1, start)?
     a.used = temp
-    if draft || layer % 4 == 3 {
-        let kv = if draft { e.kv[10] } else { e.kv[layer / 4] }
-        indexed(e.w, mut a, "$root.self_attn", mixed, branch, kv, pos, rows, e.capacity)?
-        start = mark(mut e, 3, start)?
-    } else {
-        let conv = delta_view(e, layer, true, verify)?
-        let state = delta_view(e, layer, false, verify)?
-        gdn(e.w, mut a, "$root.linear_attn", mixed, branch, conv, state, rows)?
-        start = mark(mut e, 2, start)?
+    match p.attention {
+        .Indexed { weights, kv } => {
+            indexed(weights, mut a, mixed, branch, kv, pos, rows, e.capacity)?
+            start = mark(mut e, 3, start)?
+        },
+        .Delta(weights) => {
+            let conv = delta_view(e, layer, true, verify)?
+            let state = delta_view(e, layer, false, verify)?
+            gdn(weights, mut a, mixed, branch, conv, state, rows)?
+            start = mark(mut e, 2, start)?
+        },
     }
     // A teacher-forced MTP prefix only needs the K/V written above. For a
     // proposal only its last row needs to reach the MLP and readout.
@@ -48,11 +52,10 @@ priv fn block(mut e: Engine, mut a: Arena, h: Buf, pos: u64, rows: u64, layer: u
     let count = if draft { 1u64 } else { rows }
     let active = slice(h, (rows - count) * WIDE_BYTES, count * WIDE_BYTES)?
     a.used = temp
-    hyper(e.w, mut a, "$root.mlp_hyper_connection", active, mixed, inject, count, false)?
+    hyper(p.before_mlp, mut a, active, mixed, inject, count)?
     start = mark(mut e, 1, start)?
     a.used = temp
-    let packed = if draft { h } else { sidecar(e.w, layer)? }
-    moe(e.w, mut a, "$root.mlp", packed, mixed, branch, count, draft)?
+    moe(p.mlp, mut a, mixed, branch, count)?
     residual(active, branch, inject, count)?
     let _ = mark(mut e, 4, start)?
     a.used = base
@@ -60,11 +63,14 @@ priv fn block(mut e: Engine, mut a: Arena, h: Buf, pos: u64, rows: u64, layer: u
 
 priv fn readout(mut e: Engine, mut a: Arena, h: Buf, rows: u64, draft: bool) needs { Metal } fails { GpuError } {
     let start = if e.profiling { Metal.time() } else { 0u64 }
-    let stem = if draft { "mtp.hyper_connection_mixer" } else { "model.language_model.hyper_connection_mixer" }
     let mixed = scratch(mut a, rows * 2048)?
-    // The final mixer does not inject a branch back into the streams.
-    hyper(e.w, mut a, stem, h, mixed, mixed, rows, true)?
-    argmax(e.w, mut a, mixed, e.picks, rows)?
+    if draft {
+        let .Some(p) = e.plan.draft else { fail GpuError { reason: "draft mixer unavailable" } }
+        hyper(p.mixer, mut a, h, mixed, mixed, rows)?
+    } else {
+        hyper(e.plan.mixer, mut a, h, mixed, mixed, rows)?
+    }
+    argmax(e.plan.head, mut a, mixed, e.picks, rows)?
     let _ = mark(mut e, 5, start)?
 }
 
@@ -78,22 +84,22 @@ pub fn forward(mut e: Engine, history: [u32], ids: [u32], outputs: u64, verify: 
     let a = Arena { buffer: e.workspace, used: 0 }
     let h = slice(e.features, WIDE_BYTES, rows * WIDE_BYTES)?
     let start = if e.profiling { Metal.time() } else { 0u64 }
-    embed(e.w, stage_ids(ids)?, h, rows)?
+    embed(e.plan.embedding, stage_ids(e.plan.ids, ids)?, h, rows)?
     let _ = mark(mut e, 0, start)?
-    for layer in 0..40 {
+    for layer in 0..LAYERS {
         // The checkpoint numbers PLE layers from one, unlike its tensor keys.
         if layer == 1 {
             start = if e.profiling { Metal.time() } else { 0u64 }
             let tail = ple_tail(e, false)?
+            let pos = history.len()
+            let previous = if pos > 0 { history[pos - 1] } else { PLE_EOS }
+            let older = if pos > 1 { history[pos - 2] } else { PLE_EOS }
             if verify {
-                ple(e.w, mut a, slice(h, 0, WIDE_BYTES)?, tail, history, ids[..1])?
+                ple(e.plan.ple, mut a, slice(h, 0, WIDE_BYTES)?, tail, pos, previous, older, ids[..1], 0)?
                 copy_buffer(tail, ple_tail(e, true)?)?
-                let prior = Vec.with_capacity<u32>(history.len() + 1)
-                for t in history { prior.push(t) }
-                prior.push(ids[0])
-                ple(e.w, mut a, slice(h, WIDE_BYTES, WIDE_BYTES)?, tail, prior, ids[1..])?
+                ple(e.plan.ple, mut a, slice(h, WIDE_BYTES, WIDE_BYTES)?, tail, pos + 1, ids[0], previous, ids[1..], 1)?
             } else {
-                ple(e.w, mut a, h, tail, history, ids)?
+                ple(e.plan.ple, mut a, h, tail, pos, previous, older, ids, 0)?
             }
             a.used = 0
             let _ = mark(mut e, 6, start)?
@@ -119,14 +125,15 @@ pub fn draft_pass(mut e: Engine, features: Buf, ids: [u32], pos: u64, finish: bo
     let unit = scratch(mut a, rows * 2048)?
     let emb = scratch(mut a, rows * 2048)?
     let norm = scratch(mut a, rows * 8192)?
-    embed(e.w, stage_ids(ids)?, h, rows)?
-    dispatch("draft_compact", [h, raw], [], 2, rows, 256)?
-    dense_norm(raw, tensor(e.w, "mtp.pre_fc_norm_embedding.weight")?, unit, 1, rows)?
-    project(e.w, "mtp.fc_embedding", unit, emb, rows, 2048, 2048)?
-    dense_norm(features, tensor(e.w, "mtp.pre_fc_norm_hidden.weight")?, norm, 4, rows)?
-    project(e.w, "mtp.fc_hidden", norm, h, rows * 4, 2048, 2048)?
-    dispatch("draft_add", [h, emb], [], 8, rows, 256)?
+    let .Some(p) = e.plan.draft else { fail GpuError { reason: "draft plan unavailable" } }
+    embed(e.plan.embedding, stage_ids(p.ids, ids)?, h, rows)?
+    dispatch(K_DRAFT_COMPACT, [h, raw], [], 2, rows, 256)?
+    dense_norm(raw, p.norm_embedding, unit, 1, rows)?
+    project(p.embedding, unit, emb, rows)?
+    dense_norm(features, p.norm_hidden, norm, 4, rows)?
+    project(p.hidden, norm, h, rows * 4)?
+    dispatch(K_DRAFT_ADD, [h, emb], [], 8, rows, 256)?
     a.used = keep
-    block(mut e, mut a, h, pos, rows, 0, true, false, finish)?
+    block(mut e, mut a, h, pos, rows, LAYERS, true, false, finish)?
     if finish { readout(mut e, mut a, slice(h, (rows - 1) * WIDE_BYTES, WIDE_BYTES)?, 1, true)? }
 }

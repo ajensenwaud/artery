@@ -10,7 +10,7 @@ priv struct ShardSizes { total_size: u64 }
 @derive(std.Json)
 priv struct ShardIndex { metadata: ShardSizes, weight_map: Map<str, str> }
 
-// Non-matrix weights go directly to kernels, without a project() shape check.
+// Non-matrix weights go directly to kernels, without a dense_matrix() shape check.
 priv fn raw_layout(name: str, h: TensorHeader) -> bool {
     let s = h.shape
     if name.contains(".ngram_embedding.shard_") {
@@ -158,7 +158,16 @@ pub fn sidecar(w: Weights, layer: u64) -> Buf fails { GpuError } {
     w.experts[layer]
 }
 
-priv struct DenseMatrix { bits: u32, weight: Buf, scales: Buf, biases: Buf }
+pub struct DenseMatrix {
+    bits: u32
+    weight: Buf
+    scales: Buf
+    biases: Buf
+    k: u64
+    n: u64
+    groups: u64
+    threads: u64
+}
 
 priv fn q8_parameter(w: Weights, name: str, k: u64, n: u64) -> Buf fails { GpuError } {
     let p = weight_entry(w, name)?
@@ -173,16 +182,22 @@ priv fn dense_matrix(w: Weights, stem: str, k: u64, n: u64) -> DenseMatrix fails
     if k == 0 || n == 0 || n > 4294967295 / k {
         fail GpuError { reason: "invalid matrix dimensions: $stem [$n,$k]" }
     }
+    if k % 4 != 0 { fail GpuError { reason: "expected a vector-aligned input width: $stem" } }
+    // Four SIMD groups each compute a pair of outputs. For narrow or
+    // odd-width matrices, eight SIMD groups share a single dot product.
+    let narrow = n <= 256 || n % 2 != 0
+    let groups = if narrow { n } else { (n + 7) / 8 }
+    let threads: u64 = if narrow { 256 } else { 128 }
     let t = weight_entry(w, "$stem.weight")?
     if t.dtype == "BF16" && std.slice.eq(t.shape, [n, k]) {
-        return DenseMatrix { bits: 16, weight: t.data, scales: t.data, biases: t.data }
+        return DenseMatrix { bits: 16, weight: t.data, scales: t.data, biases: t.data, k, n, groups, threads }
     }
     if t.dtype != "U32" || k % 64 != 0 || !std.slice.eq(t.shape, [n, k / 4]) {
         fail GpuError { reason: "$stem: expected BF16 or Q8 matrix [$n, $k]" }
     }
     let scales = q8_parameter(w, "$stem.scales", k, n)?
     let biases = q8_parameter(w, "$stem.biases", k, n)?
-    DenseMatrix { bits: 8, weight: t.data, scales, biases }
+    DenseMatrix { bits: 8, weight: t.data, scales, biases, k, n, groups, threads }
 }
 
 pub fn matrix_bits(w: Weights, stem: str, k: u64, n: u64) -> u32 fails { GpuError } {
@@ -201,9 +216,30 @@ test "Q8 lookup checks orientation and both parameter matrices" {
     assert (try matrix_bits(w, "m", 64, 2)).is_err()
     w.tensors.insert("m.biases", WeightEntry { data: bias, dtype: "BF16", shape: [2, 1] })
     assert matrix_bits(w, "m", 64, 2)? == 8
+    let m = dense_matrix(w, "m", 64, 2)?
+    assert m.k == 64 && m.n == 2 && m.groups == 2 && m.threads == 256
+    assert m.weight.id == 1 && m.scales.id == 2 && m.biases.id == 3
     assert (try matrix_bits(w, "m", 128, 1)).is_err()
     assert (try matrix_bits(w, "m", std.u64.MAX, 2)).is_err()
     assert (try sidecar(w, 0)).is_err()
+}
+
+test "BF16 projection plans check alignment and select dispatch geometry" {
+    let w = Weights { tensors: Map.new<str, WeightEntry>(), experts: [] }
+    for n in [256u64, 257, 258] {
+        let data = Buf { id: 1, offset: 0, size: n * 8 }
+        w.tensors.insert("m.weight", WeightEntry { data, dtype: "BF16", shape: [n, 4] })
+        let m = dense_matrix(w, "m", 4, n)?
+        assert m.bits == 16
+        if n == 258 {
+            assert m.groups == 33 && m.threads == 128
+        } else {
+            assert m.groups == n && m.threads == 256
+        }
+    }
+    let data = Buf { id: 1, offset: 0, size: 6 }
+    w.tensors.insert("m.weight", WeightEntry { data, dtype: "BF16", shape: [1, 3] })
+    assert (try dense_matrix(w, "m", 3, 1)).is_err()
 }
 
 test "safetensors reject overflowing dimensions and overlapping byte ranges" {

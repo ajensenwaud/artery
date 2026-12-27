@@ -12,12 +12,11 @@ priv const FRAME_BYTES: u64 = 30 * BLOCK_BYTES + TAIL_BYTES
 // Recurrences are not. Each live convolution and delta image has a neighbour
 // holding its first verified row. Prompt checkpoints also retain the MTP tap.
 pub struct Engine {
-    pub w: Weights
+    plan: GraphPlan
     pub capacity: u64
     pub mtp: bool
     pub workspace: Buf
     pub recurrent: Buf
-    pub kv: Vec<Buf>
     pub features: Buf
     pub picks: Buf
     pub checkpoint: Buf
@@ -25,17 +24,17 @@ pub struct Engine {
     pub window: u64
     pub profiling: bool
     pub times: Vec<u64>
+    track_host: bool = false
+    stats: HostStats = HostStats {}
 }
 
 pub fn new_engine(move w: Weights, capacity: u64, mtp: bool) -> Engine needs { Metal } fails { GpuError } {
     if capacity < 2 || capacity > 8192 { fail GpuError { reason: "context must be in 2..8192" } }
-    let kv = Vec.new<Buf>()
-    let count: u64 = if mtp { 11 } else { 10 }
-    for _ in 0..count { kv.push(allocate(indexed_floats(capacity) * 4)?) }
+    let plan = bind_graph(w, capacity, mtp)?
     let frames = if mtp { 2u64 } else { 1u64 }
     let size = FRAME_BYTES * frames
     Engine {
-        w: move w, capacity, mtp, kv, workspace: allocate(64 * 1024 * 1024)?,
+        plan, capacity, mtp, workspace: allocate(64 * 1024 * 1024)?,
         recurrent: allocate(size)?, checkpoint: allocate(size + WIDE_BYTES + 4)?,
         features: allocate((WINDOW + 1) * WIDE_BYTES)?, picks: allocate(WINDOW * 4)?,
         saved: [], window: WINDOW, profiling: false, times: Vec.filled<u64>(7, 0),

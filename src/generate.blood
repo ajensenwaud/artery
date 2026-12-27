@@ -11,16 +11,32 @@ pub struct Generation {
     pub decode_ns: u64
 }
 
-priv fn picks(e: Engine, count: u64) -> Vec<u32> needs { Metal } fails { GpuError } {
-    let bytes = Vec.filled<u8>(count * 4, 0)
-    download(e.picks, mut bytes)?
-    let result = Vec.with_capacity<u32>(count)
-    for i in 0..count {
-        let id = std.bytes.load_u32_le(bytes, 4 * i)
-        if id >= 248320 { fail GpuError { reason: "invalid vocabulary pick: $id" } }
-        result.push(id)
-    }
-    result
+@derive(std.Json, Copy)
+priv struct HostStats {
+    steps: u64 = 0
+    host_ns: u64 = 0
+    submit_ns: u64 = 0
+    heap_allocs: u64 = 0
+    heap_bytes: u64 = 0
+    buffer_copies: u64 = 0
+}
+
+// One pending token and at most one draft. Never read an unwritten bonus.
+priv fn picks(e: Engine, pair: bool) -> [u32; 2] needs { Metal } fails { GpuError } {
+    let bytes: [u8; 8] = [0; 8]
+    let count: u64 = if pair { 8 } else { 4 }
+    download(e.picks, mut bytes[..count])?
+    let first = std.bytes.load_u32_le(bytes, 0)
+    let bonus = if pair { std.bytes.load_u32_le(bytes, 4) } else { 0u32 }
+    if first >= 248320 || bonus >= 248320 { fail GpuError { reason: "invalid vocabulary pick" } }
+    [first, bonus]
+}
+
+priv fn submit_step(mut e: Engine) needs { Metal } fails { GpuError } {
+    if !e.track_host { submit()?; return }
+    let start = Metal.time()
+    submit()?
+    e.stats.submit_ns += Metal.time() - start
 }
 
 priv fn prefill(mut e: Engine, prompt: [u32], cached: u64) needs { Metal } fails { GpuError } {
@@ -66,7 +82,7 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
     // When replay starts before the old checkpoint, later KV writes invalidate it.
     if cached == 0 { reset(mut e) }
     prefill(mut e, prompt, cached)?
-    let first = picks(e, 1)?[0]
+    let first = picks(e, false)?[0]
     let split = Metal.time()
     let history = Vec.with_capacity<u32>(prompt.len() + limit)
     for token in prompt { history.push(token) }
@@ -79,35 +95,48 @@ priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool
     let accepted = 0u64
     let feature_start = 0u64
     let fresh = 1u64
+    let allocs = std.perf.heap_allocs()
+    let bytes = std.perf.heap_bytes()
+    let copies = std.perf.buffer_copies()
+    let begin = if e.track_host { Metal.time() } else { 0u64 }
+    e.stats = HostStats {}
     while !stopped && history.len() < prompt.len() + limit {
         let pos = history.len() - 1
-        let pending = history[pos]
         let pair = e.mtp && history.len() + 2 <= prompt.len() + limit
-        let candidate = [pending, 0u32]
+        let proposed = 0u32
         if pair {
             let tapped = slice(e.features, feature_start * WIDE_BYTES, fresh * WIDE_BYTES)?
             draft_pass(mut e, tapped, history[history.len() - fresh..], pos - fresh, true)?
-            submit()?
-            candidate[1] = picks(e, 1)?[0]
+            submit_step(mut e)?
+            proposed = picks(e, false)?[0]
             drafted += 1
+            forward(mut e, history[..pos], [history[pos], proposed], 2, true)?
+        } else {
+            forward(mut e, history[..pos], history[pos..], 1, false)?
         }
-        let rows = if pair { 2u64 } else { 1u64 }
-        forward(mut e, history[..pos], candidate[..rows], rows, pair)?
-        submit()?
-        let target = picks(e, rows)?
-        let path = [0u32, 0u32]
-        let follow = [0u32, 0u32]
-        fresh = verify_chain(candidate[..rows], target, mut path[..rows], mut follow[..rows])
-        if fresh == 0 { fail GpuError { reason: "invalid verification shape" } }
+        submit_step(mut e)?
+        let target = picks(e, pair)?
+        let follow = target
+        fresh = 1
         if pair {
+            let path: [u32; 2] = [0, 0]
+            fresh = verify_chain([history[pos], proposed], target, mut path, mut follow)
+            if fresh == 0 { fail GpuError { reason: "invalid verification shape" } }
             if fresh == 2 { accepted += 1 } else { rollback_pair(e)? }
         }
+        e.stats.steps += 1
         feature_start = 1
         for i in 0..fresh {
             if eos(follow[i], ignore_eos) { stopped = true; break }
             history.push(follow[i])
             if !emit(follow[i]) { fail GpuError { reason: "output interrupted" } }
         }
+    }
+    if e.track_host {
+        e.stats.host_ns = Metal.time() - begin - e.stats.submit_ns
+        e.stats.heap_allocs = std.perf.heap_allocs() - allocs
+        e.stats.heap_bytes = std.perf.heap_bytes() - bytes
+        e.stats.buffer_copies = std.perf.buffer_copies() - copies
     }
     // A final rejected draft may have queued restoration blits.
     submit()?

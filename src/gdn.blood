@@ -1,8 +1,28 @@
 namespace bloodflow
 
+pub struct GdnPlan {
+    qkv: DenseMatrix, z: DenseMatrix, decay: DenseMatrix, beta: DenseMatrix,
+    taps: Buf, log_a: Buf, dt: Buf, norm: Buf,
+    out_proj: DenseMatrix,
+}
+
+pub fn bind_gdn(w: Weights, stem: str) -> GdnPlan fails { GpuError } {
+    GdnPlan {
+        qkv: dense_matrix(w, "$stem.in_proj_qkv", 2048, 8192)?,
+        z: dense_matrix(w, "$stem.in_proj_z", 2048, 4096)?,
+        decay: dense_matrix(w, "$stem.in_proj_a", 2048, 32)?,
+        beta: dense_matrix(w, "$stem.in_proj_b", 2048, 32)?,
+        taps: tensor(w, "$stem.conv1d.weight")?,
+        log_a: tensor(w, "$stem.A_log")?,
+        dt: tensor(w, "$stem.dt_bias")?,
+        norm: tensor(w, "$stem.norm.weight")?,
+        out_proj: dense_matrix(w, "$stem.out_proj", 4096, 2048)?,
+    }
+}
+
 // conv keeps the three preceding QKV rows, oldest first. The FP32 recurrent
 // state is [value head, value channel, key channel]. Both persist across calls.
-pub fn gdn(w: Weights, mut a: Arena, stem: str, x: Buf, y: Buf, conv: Buf, state: Buf, rows: u64)
+pub fn gdn(p: GdnPlan, mut a: Arena, x: Buf, y: Buf, conv: Buf, state: Buf, rows: u64)
     needs { Metal } fails { GpuError } {
     let qkv = scratch(mut a, rows * 8192)?
     let z = scratch(mut a, rows * 4096)?
@@ -10,23 +30,18 @@ pub fn gdn(w: Weights, mut a: Arena, stem: str, x: Buf, y: Buf, conv: Buf, state
     let beta = scratch(mut a, rows * 32)?
     let readout = scratch(mut a, rows * 4096)?
 
-    project(w, "$stem.in_proj_qkv", x, qkv, rows, 2048, 8192)?
-    project(w, "$stem.in_proj_z", x, z, rows, 2048, 4096)?
-    project(w, "$stem.in_proj_a", x, decay, rows, 2048, 32)?
-    project(w, "$stem.in_proj_b", x, beta, rows, 2048, 32)?
-
-    let taps = tensor(w, "$stem.conv1d.weight")?
-    let log_a = tensor(w, "$stem.A_log")?
-    let dt = tensor(w, "$stem.dt_bias")?
-    let norm = tensor(w, "$stem.norm.weight")?
+    project(p.qkv, x, qkv, rows)?
+    project(p.z, x, z, rows)?
+    project(p.decay, x, decay, rows)?
+    project(p.beta, x, beta, rows)?
 
     // A speculative pair can roll back to its first token. Both views must
     // supply a second frame; ordinary calls only write the live state.
     let paired = rows == 2 && conv.size == 2 * 3 * 8192 * 4 && state.size == 2 * 32 * 128 * 128 * 4
     let snapshot: u32 = if paired { 1 } else { 0 }
     let args = [rows.to_u32(), snapshot]
-    dispatch("gdn_prepare", [qkv, conv, taps, decay, beta, log_a, dt], args, 64 + rows, 1, 32)?
-    dispatch("gdn_recur", [qkv, decay, beta, state, readout], args, 8, 32, 128)?
-    dispatch("gdn_gate", [readout, z, norm], args, 32, rows, 32)?
-    project(w, "$stem.out_proj", readout, y, rows, 4096, 2048)?
+    dispatch(K_GDN_PREPARE, [qkv, conv, p.taps, decay, beta, p.log_a, p.dt], args, 64 + rows, 1, 32)?
+    dispatch(K_GDN_RECUR, [qkv, decay, beta, state, readout], args, 8, 32, 128)?
+    dispatch(K_GDN_GATE, [readout, z, p.norm], args, 32, rows, 32)?
+    project(p.out_proj, readout, y, rows)?
 }

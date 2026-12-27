@@ -5,6 +5,9 @@ MODE ?=
 BF := build/bin/bloodflow
 REF := build/bin/tensorfold-native
 AIR := $(patsubst native/%.metal,build/air/%.air,$(wildcard native/*.metal))
+SOURCES := package.blood $(wildcard src/*.blood native/*.m) $(BLOOD) build/bin/bloodflow.metallib
+NATIVE := BLOOD_CPU=native $(BLOOD) build --release --opt 3 --lto thin
+BASELINE ?= build/host-perf/baseline/bloodflow
 
 .PHONY: all bootstrap test check integration server reference serve data bench paired profile progress
 all: $(BF)
@@ -20,8 +23,34 @@ build/bin/bloodflow.metallib: $(AIR)
 	mkdir -p build/bin
 	xcrun metallib $^ -o $@
 
-$(BF): package.blood $(wildcard src/*.blood native/*.m) $(BLOOD) build/bin/bloodflow.metallib
+$(BF): $(SOURCES)
 	$(BLOOD) build --release -o $@
+
+# Keep machine-specific artifacts separate from the portable release.
+.PHONY: native pgo host-profile host-bench
+native: build/native/bloodflow
+build/native/bloodflow: $(SOURCES) Makefile
+	mkdir -p $(@D)
+	cp build/bin/bloodflow.metallib $(@D)/
+	$(NATIVE) -o $@
+
+pgo: build/pgo/bloodflow
+build/pgo/bloodflow: $(SOURCES) Makefile
+	mkdir -p $(@D)/raw
+	rm -f $(@D)/raw/*.profraw
+	cp build/bin/bloodflow.metallib $(@D)/
+	$(NATIVE) --pgo generate=$(abspath $(@D))/raw -o $(@D)/train
+	LLVM_PROFILE_FILE="$(abspath $(@D))/raw/%p.profraw" $(@D)/train check "$(MODEL)"
+	LLVM_PROFILE_FILE="$(abspath $(@D))/raw/%p.profraw" $(@D)/train generate "$(MODEL)" \
+		"Explain how a dictionary differs from a list. Implement a Python frequency counter for a paragraph, ignoring punctuation and case. Show three examples and explain the time and space complexity." 64 mtp
+	xcrun llvm-profdata merge -o $(@D)/merged.profdata $(@D)/raw/*.profraw
+	$(NATIVE) --pgo use=$(abspath $(@D))/merged.profdata -o $@
+
+host-profile: $(BF)
+	$(BF) host "$(MODEL)" "The first ten prime numbers are" 65 $(MODE)
+
+host-bench: $(BF) native pgo
+	python3 bench/host.py --model "$(MODEL)" --baseline "$(BASELINE)"
 
 server: $(BF)
 check: $(BF)
