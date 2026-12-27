@@ -48,25 +48,25 @@ static void dispatch(id<MTLCommandBuffer> cmd, Pipeline p, NSArray<Buffer> *buff
     [enc endEncoding];
 }
 
-static void compare(const char *name, size_t rows, Buffer stock, Buffer blood) {
-    if (blood.length != 2 * stock.length) fail(@"Output geometry", nil);
+static void compare(const char *name, size_t rows, Buffer stock, Buffer artery) {
+    if (artery.length != 2 * stock.length) fail(@"Output geometry", nil);
     const uint16_t *expected = stock.contents;
-    const uint32_t *actual = blood.contents;
+    const uint32_t *actual = artery.contents;
     for (size_t i = 0; i < stock.length / 2; ++i) {
         if (actual[i] == (uint32_t)expected[i] << 16) continue;
-        fprintf(stderr, "rows=%zu %s[%zu]: stock=0x%04x0000 bloodflow=0x%08x\n",
+        fprintf(stderr, "rows=%zu %s[%zu]: stock=0x%04x0000 artery=0x%08x\n",
                 rows, name, i, expected[i], actual[i]);
         exit(1);
     }
 }
 
-static void check(id<MTLCommandQueue> queue, Pipeline stock, Pipeline blood, size_t rows) {
+static void check(id<MTLCommandQueue> queue, Pipeline stock, Pipeline artery, size_t rows) {
     uint32_t seed = 12345;
     Buffer weights[3], scales[3];
     for (int i = 0; i < 3; ++i) {
         weights[i] = buffer(W * 2);
         scales[i] = buffer(W * 4);
-        // TensorFold loads 1 + gamma in FP32. Bloodflow adds one in the kernel.
+        // TensorFold loads 1 + gamma in FP32. Artery adds one in the kernel.
         fill(&seed, weights[i].contents, scales[i].contents, W, -2, 1.0f);
     }
     Buffer kv = buffer(rows * (W + D) * 2), h = buffer(rows * W * 2);
@@ -83,17 +83,17 @@ static void check(id<MTLCommandQueue> queue, Pipeline stock, Pipeline blood, siz
     Buffer gated = buffer(rows * W * 2), normed = buffer(rows * W * 2), result = buffer(rows * W * 4);
     id<MTLCommandBuffer> cmd = [queue commandBuffer];
     dispatch(cmd, stock, @[kv, h, scales[0], scales[1], scales[2], eps, gated, normed], rows);
-    dispatch(cmd, blood, @[key, hidden, value, weights[0], weights[1], weights[2], result], rows);
+    dispatch(cmd, artery, @[key, hidden, value, weights[0], weights[1], weights[2], result], rows);
     [cmd commit];
     [cmd waitUntilCompleted];
     if (cmd.status != MTLCommandBufferStatusCompleted) fail(@"PLE gate", cmd.error);
-    compare("gated", rows, gated, key); // Bloodflow overwrites key.
+    compare("gated", rows, gated, key); // Artery overwrites key.
     compare("normed", rows, normed, result);
     printf("PLE rows=%zu: gated and normed match bitwise\n", rows);
 }
 
 // The stock wide and scalar wrappers use the same group-64 affine format.
-static void projection(id<MTLCommandQueue> queue, Pipeline stock, Pipeline blood, uint32_t rows, uint32_t n) {
+static void projection(id<MTLCommandQueue> queue, Pipeline stock, Pipeline artery, uint32_t rows, uint32_t n) {
     uint32_t seed = 287, k = D, count = n * k;
     Buffer packed = buffer(rows * k * 2), x = buffer(rows * k * 4), codes = buffer(count);
     Buffer scales = buffer(count / 64 * 2), biases = buffer(scales.length);
@@ -119,7 +119,7 @@ static void projection(id<MTLCommandQueue> queue, Pipeline stock, Pipeline blood
     [enc dispatchThreadgroups:groups threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
     [enc endEncoding];
     enc = [cmd computeCommandEncoder];
-    [enc setComputePipelineState:blood];
+    [enc setComputePipelineState:artery];
     args = @[x, actual, codes, scales, biases];
     for (NSUInteger i = 0; i < args.count; ++i) [enc setBuffer:args[i] offset:0 atIndex:i];
     uint32_t shape[] = { rows, k, n, 0 };
@@ -156,7 +156,7 @@ static void grid(id<MTLCommandBuffer> cmd, Pipeline p, NSArray<Buffer> *args, in
 
 // At 176 past tokens some SIMD groups already process two keys. A fused
 // rescale-add can change the denominator even when every vector still matches.
-static void attention(id<MTLCommandQueue> queue, id<MTLLibrary> stock, id<MTLLibrary> blood) {
+static void attention(id<MTLCommandQueue> queue, id<MTLLibrary> stock, id<MTLLibrary> artery) {
     enum { Start = 176, Rows = 16, Heads = 16, Parts = 16, Width = 256,
            Slots = Rows * Heads * Parts, Capacity = Start + Rows, Cells = Capacity * 2 * Width };
     Buffer q = buffer(Rows * Heads * Width * 2), qg = buffer(q.length * 4);
@@ -190,7 +190,7 @@ static void attention(id<MTLCommandQueue> queue, id<MTLLibrary> stock, id<MTLLib
     [enc dispatchThreadgroups:MTLSizeMake(Heads, Rows, Parts) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
     [enc endEncoding];
     uint32_t args[] = {Start, Parts};
-    grid(cmd, pipeline(blood, @"indexed_part"), @[qg, k, v, ids, actual], 30, args, sizeof args, Heads * Parts, Rows, 256);
+    grid(cmd, pipeline(artery, @"indexed_part"), @[qg, k, v, ids, actual], 30, args, sizeof args, Heads * Parts, Rows, 256);
     [cmd commit];
     [cmd waitUntilCompleted];
     if (cmd.status != MTLCommandBufferStatusCompleted) fail(@"Attention parts", cmd.error);
@@ -213,7 +213,7 @@ static Buffer fixture(NSString *path, NSString *name, size_t bytes) {
     return b;
 }
 
-static void draft(id<MTLCommandQueue> queue, NSString *path, id<MTLLibrary> blood) {
+static void draft(id<MTLCommandQueue> queue, NSString *path, id<MTLLibrary> artery) {
     Buffer inputs = fixture(path, @"draft.inputs", (257 + 9 * D) * 2);
     Buffer logits = buffer(256 * 4), gate = buffer(4), experts = buffer(9 * D * 4);
     const uint16_t *src = inputs.contents;
@@ -222,8 +222,8 @@ static void draft(id<MTLCommandQueue> queue, NSString *path, id<MTLLibrary> bloo
     Buffer picks = buffer(9 * 4), weights = buffer(9 * 4), y = buffer(D * 4);
     uint32_t args[] = {8, 1};
     id<MTLCommandBuffer> cmd = [queue commandBuffer];
-    grid(cmd, pipeline(blood, @"moe_route"), @[logits, gate, picks, weights], 30, args, sizeof args, 1, 1, 32);
-    grid(cmd, pipeline(blood, @"moe_mix"), @[experts, weights, y], 30, args, sizeof args, 16, 1, 128);
+    grid(cmd, pipeline(artery, @"moe_route"), @[logits, gate, picks, weights], 30, args, sizeof args, 1, 1, 32);
+    grid(cmd, pipeline(artery, @"moe_mix"), @[experts, weights, y], 30, args, sizeof args, 16, 1, 128);
     [cmd commit];
     [cmd waitUntilCompleted];
     if (cmd.status != MTLCommandBufferStatusCompleted) fail(@"Draft experts", cmd.error);
@@ -238,7 +238,7 @@ static void draft(id<MTLCommandQueue> queue, NSString *path, id<MTLLibrary> bloo
 }
 
 // Check a live recurrence, including the speculative pair's rollback frame.
-static void recurrence(id<MTLCommandQueue> queue, id<MTLLibrary> stock, id<MTLLibrary> blood, uint32_t rows) {
+static void recurrence(id<MTLCommandQueue> queue, id<MTLLibrary> stock, id<MTLLibrary> artery, uint32_t rows) {
     enum { C = 8192, V = 4096, Heads = 32, PW = C + V + 2 * Heads, S = V * 128 };
     uint32_t seed = 123456, frames = rows == 2 ? 2 : 1;
     Buffer p = buffer(rows * PW * 2), unpacked = buffer(rows * PW * 4);
@@ -296,21 +296,21 @@ static void recurrence(id<MTLCommandQueue> queue, id<MTLLibrary> stock, id<MTLLi
              3, &args, sizeof args, Heads, (rows + 3) / 4, 128);
     }
     uint32_t args[] = {rows, frames - 1};
-    grid(cmd, pipeline(blood, @"gdn_prepare"), @[qkv, tail, w[0], a, b, w[1], w[2]], 30, args, sizeof args, 64 + rows, 1, 32);
-    grid(cmd, pipeline(blood, @"gdn_recur"), @[qkv, a, b, delta, actual], 30, args, sizeof args, 8, Heads, 128);
-    grid(cmd, pipeline(blood, @"gdn_gate"), @[actual, z, w[3]], 30, args, sizeof args, Heads, rows, 32);
+    grid(cmd, pipeline(artery, @"gdn_prepare"), @[qkv, tail, w[0], a, b, w[1], w[2]], 30, args, sizeof args, 64 + rows, 1, 32);
+    grid(cmd, pipeline(artery, @"gdn_recur"), @[qkv, a, b, delta, actual], 30, args, sizeof args, 8, Heads, 128);
+    grid(cmd, pipeline(artery, @"gdn_gate"), @[actual, z, w[3]], 30, args, sizeof args, Heads, rows, 32);
     [cmd commit];
     [cmd waitUntilCompleted];
     if (cmd.status != MTLCommandBufferStatusCompleted) fail(@"GDN", cmd.error);
     compare("GDN", rows, expected, actual);
     for (uint32_t f = 0; f < frames; ++f) {
-        // Stock chronological; Bloodflow live then backup.
+        // Stock chronological; Artery live then backup.
         uint32_t alt = frames - 1 - f;
         if (memcmp((char *)cs.contents + f * conv.length, (char *)tail.contents + alt * conv.length, conv.length))
             fail(@"GDN convolution history mismatch", nil);
         uint32_t *x = (uint32_t *)so.contents + f * S, *y = (uint32_t *)delta.contents + alt * S;
         for (int i = 0; i < S; ++i) if (x[i] != y[i]) {
-            fprintf(stderr, "GDN rows=%u frame=%u state[%d]: stock=0x%08x bloodflow=0x%08x\n", rows, f, i, x[i], y[i]);
+            fprintf(stderr, "GDN rows=%u frame=%u state[%d]: stock=0x%08x artery=0x%08x\n", rows, f, i, x[i], y[i]);
             exit(1);
         }
     }
@@ -332,12 +332,12 @@ int main(int argc, char **argv) {
         else if (@available(macOS 26, *)) options.languageVersion = MTLLanguageVersion4_0;
         else options.languageVersion = MTLLanguageVersion3_2;
         id<MTLLibrary> stock = load(path, @"ple.metal", options);
-        id<MTLLibrary> blood = [device newLibraryWithURL:[NSURL fileURLWithPath:@(argv[2])] error:&error];
-        if (!blood) fail(@(argv[2]), error);
-        Pipeline reference = pipeline(stock, @"qwen4_ple_gate"), candidate = pipeline(blood, @"ple_gate");
+        id<MTLLibrary> artery = [device newLibraryWithURL:[NSURL fileURLWithPath:@(argv[2])] error:&error];
+        if (!artery) fail(@(argv[2]), error);
+        Pipeline reference = pipeline(stock, @"qwen4_ple_gate"), candidate = pipeline(artery, @"ple_gate");
         check(queue, reference, candidate, 1);
         check(queue, reference, candidate, 16);
-        Pipeline q8 = pipeline(blood, @"dense_q8");
+        Pipeline q8 = pipeline(artery, @"dense_q8");
         for (int wide = 1; wide >= 0; --wide) {
             stock = load(path, wide ? @"weight_only_wide.metal" : @"weight_only.metal", options);
             Pipeline p = pipeline(stock, wide ? @"tf_weight_only_wide" : @"tf_weight_only_projection");
@@ -347,11 +347,11 @@ int main(int argc, char **argv) {
             }
         }
         stock = load(path, @"chain.metal", options);
-        recurrence(queue, stock, blood, 1);
-        recurrence(queue, stock, blood, 2);
-        recurrence(queue, load(path, @"split.metal", options), blood, 16);
-        attention(queue, load(path, @"attention.metal", options), blood);
-        draft(queue, path, blood);
+        recurrence(queue, stock, artery, 1);
+        recurrence(queue, stock, artery, 2);
+        recurrence(queue, load(path, @"split.metal", options), artery, 16);
+        attention(queue, load(path, @"attention.metal", options), artery);
+        draft(queue, path, artery);
     }
     return 0;
 }

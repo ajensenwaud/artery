@@ -3,14 +3,14 @@
   "checkpoint": "ecc9af014a43f7fe9d2774f008dae816544dfce4",
   "checkpoint_manifest_sha256": "b838fe2762ffb1452b56460989f26e2d60a85f5004780911ee001057154713af",
   "binary_sha256": {
-    "bloodflow": "b6b7782355f0963ff667b55a94af3e2bf4aff16fcc2643b794b729656193eef8"
+    "artery": "b6b7782355f0963ff667b55a94af3e2bf4aff16fcc2643b794b729656193eef8"
   },
-  "bloodflow_metallib_sha256": "776ea0fe2f1b84f6d701ae74ca1c1251a4477c21fc8fd472400dc77567755219",
+  "artery_metallib_sha256": "776ea0fe2f1b84f6d701ae74ca1c1251a4477c21fc8fd472400dc77567755219",
   "tensorfold_revision": "ae383da624835d750abc82bdc3c37031de1b83e8",
   "bridge_sha256": "62900baa5505a45ea32b232f3c95673b60f55361918ddc21982c0f9894fb0e55",
   "hosts": {
     "tensorfold": "b2becf7d4c7603e67ee358af48391e62f6949b05715f0f87112b3f0283fe2057",
-    "bloodflow": "1edbddee801a514c12298ae4bf8ea931fb0ba2585e9ac7223b7cc717cc30af7c"
+    "artery": "1edbddee801a514c12298ae4bf8ea931fb0ba2585e9ac7223b7cc717cc30af7c"
   },
   "libraries": {
     "original": "776ea0fe2f1b84f6d701ae74ca1c1251a4477c21fc8fd472400dc77567755219",
@@ -87,7 +87,7 @@
           "decode_gpu_us_per_token": 11548.282247368421,
           "decode_submit_wait_us_per_token": 11758.568842105262
         },
-        "bloodflow": {
+        "artery": {
           "samples": 6,
           "elapsed_ms": 3362.4219789999997,
           "end_to_end_tps": 28.551624414261582,
@@ -115,7 +115,7 @@
           "decode_gpu_us_per_token": 11796.179605263158,
           "decode_submit_wait_us_per_token": 12003.445378947368
         },
-        "bloodflow": {
+        "artery": {
           "samples": 6,
           "elapsed_ms": 3434.2531875,
           "end_to_end_tps": 27.953827052788903,
@@ -145,7 +145,7 @@
           "decode_gpu_us_per_token": 8074.405931578947,
           "decode_submit_wait_us_per_token": 8239.53444736842
         },
-        "bloodflow": {
+        "artery": {
           "samples": 6,
           "elapsed_ms": 2388.954708,
           "end_to_end_tps": 40.19257838807246,
@@ -173,7 +173,7 @@
           "decode_gpu_us_per_token": 8061.562931578948,
           "decode_submit_wait_us_per_token": 8233.849321052632
         },
-        "bloodflow": {
+        "artery": {
           "samples": 6,
           "elapsed_ms": 2713.5066454999996,
           "end_to_end_tps": 35.38002404912734,
@@ -190,7 +190,7 @@
     }
   },
   "scope": "Token IDs to generated IDs. Excludes model load, tokenizer, wire decoding and response formatting.",
-  "control": "Bloodflow Metal ABI. Pinned TensorFold Qwen4 graph with a custom Zig adapter, not its stock server.",
+  "control": "Artery Metal ABI. Pinned TensorFold Qwen4 graph with a custom Zig adapter, not its stock server.",
   "pair": "Two-row Q8 and BF16 dense tiles instead of four padded rows. All other AIR objects unchanged.",
   "build": {
     "blood": "0.0.25 release O3 thin LTO native",
@@ -392,7 +392,7 @@
     {
       "mode": "plain",
       "variant": "original",
-      "host": "bloodflow",
+      "host": "artery",
       "samples": {
         "warmup": {
           "elapsed_ns": 2064359792,
@@ -581,7 +581,7 @@
     {
       "mode": "plain",
       "variant": "pair",
-      "host": "bloodflow",
+      "host": "artery",
       "samples": {
         "warmup": {
           "elapsed_ns": 2032774625,
@@ -1148,7 +1148,7 @@
     {
       "mode": "plain",
       "variant": "pair",
-      "host": "bloodflow",
+      "host": "artery",
       "samples": {
         "warmup": {
           "elapsed_ns": 2029213458,
@@ -1337,7 +1337,7 @@
     {
       "mode": "plain",
       "variant": "original",
-      "host": "bloodflow",
+      "host": "artery",
       "samples": {
         "warmup": {
           "elapsed_ns": 2053388292,
@@ -1904,7 +1904,7 @@
     {
       "mode": "mtp",
       "variant": "pair",
-      "host": "bloodflow",
+      "host": "artery",
       "samples": {
         "warmup": {
           "elapsed_ns": 2032620125,
@@ -2093,7 +2093,7 @@
     {
       "mode": "mtp",
       "variant": "original",
-      "host": "bloodflow",
+      "host": "artery",
       "samples": {
         "warmup": {
           "elapsed_ns": 2021820875,
@@ -2660,7 +2660,7 @@
     {
       "mode": "mtp",
       "variant": "original",
-      "host": "bloodflow",
+      "host": "artery",
       "samples": {
         "warmup": {
           "elapsed_ns": 5979861333,
@@ -2849,7 +2849,7 @@
     {
       "mode": "mtp",
       "variant": "pair",
-      "host": "bloodflow",
+      "host": "artery",
       "samples": {
         "warmup": {
           "elapsed_ns": 13359368250,
@@ -3225,11 +3225,11 @@
       }
     }
   ],
-  "bloodflow_revision": "5ee4e65be8f2a420de4ee2151fa08de05ce078a4",
+  "artery_revision": "5ee4e65be8f2a420de4ee2151fa08de05ce078a4",
   "model": "Qwen4-35B-A3B-TFQ-Ultra-4.50bpw",
   "workload": "make matched-bench; three cold prompts per launch, two launches per cell. One warm-up, prefix, extension and identical replay are excluded from medians.",
   "parity_gate": {
-    "scope": "Additional parity check with BF_TRACE=1, outside timed trials. Four combinations per mode.",
+    "scope": "Additional parity check with dispatch tracing enabled, outside timed trials. Four combinations per mode.",
     "requests": {
       "cold": [
         [
@@ -6043,21 +6043,21 @@
   },
   "independent_deployments": {
     "source": "paired.json",
-    "scope": "Earlier serial HTTP comparison, reverified from all eight saved trials. Same checkpoint, reference executable, cold prompt IDs and Bloodflow shaders. Different Bloodflow executable. Native backends and draft policies differ; not evidence of a host language effect.",
-    "bloodflow_revision": "f3d4bf824008e907d41e4845ba57cf26a3172752",
+    "scope": "Earlier serial HTTP comparison, reverified from all eight saved trials. Same checkpoint, reference executable, cold prompt IDs and Artery shaders. Different Artery executable. Native backends and draft policies differ; not evidence of a host language effect.",
+    "artery_revision": "f3d4bf824008e907d41e4845ba57cf26a3172752",
     "draft_settings": {
-      "bloodflow": "one MTP proposal",
+      "artery": "one MTP proposal",
       "reference": "four drafts, MTP + copies"
     },
     "token_parity": false,
     "median_end_to_end_tps": {
       "plain": {
         "reference": 35.67467720075143,
-        "bloodflow": 34.970366058134445
+        "artery": 34.970366058134445
       },
       "mtp": {
         "reference": 40.15278109667926,
-        "bloodflow": 38.338228023023426
+        "artery": 38.338228023023426
       }
     },
     "new_run": "Excluded. TensorFold refused a request with HTTP 503 under critical memory pressure. The retry exhibited further pressure and large timing swings; stopped before completing the schedule. No samples pooled.",

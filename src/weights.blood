@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 priv struct WeightEntry { data: Buf, dtype: str, shape: Vec<u64> }
 

@@ -4,9 +4,9 @@
   "checkpoint_manifest_sha256": "b838fe2762ffb1452b56460989f26e2d60a85f5004780911ee001057154713af",
   "binary_sha256": {
     "reference": "b9793d12057d17db31f6c3863d8abfcbb311515adc144cc33e063a0303fb9339",
-    "bloodflow": "ee49a759c94ee3689ae0eb1bbefe40c6dd333efc44c8009b46835c0fcc0b7712"
+    "artery": "ee49a759c94ee3689ae0eb1bbefe40c6dd333efc44c8009b46835c0fcc0b7712"
   },
-  "bloodflow_metallib_sha256": "776ea0fe2f1b84f6d701ae74ca1c1251a4477c21fc8fd472400dc77567755219",
+  "artery_metallib_sha256": "776ea0fe2f1b84f6d701ae74ca1c1251a4477c21fc8fd472400dc77567755219",
   "reference_env": {
     "TF_WO_SPLIT": "1",
     "TF_QWEN4_EXPERT_BLOCKS": "1",
@@ -128,7 +128,7 @@
       "resumed_tokens": 258
     },
     {
-      "label": "bloodflow",
+      "label": "artery",
       "mode": "plain",
       "prompt_tokens": [
         531,
@@ -149,7 +149,7 @@
       }
     },
     {
-      "label": "bloodflow",
+      "label": "artery",
       "mode": "plain",
       "prompt_tokens": [
         531,
@@ -186,7 +186,7 @@
       "resumed_tokens": 258
     },
     {
-      "label": "bloodflow",
+      "label": "artery",
       "mode": "mtp",
       "prompt_tokens": [
         531,
@@ -239,7 +239,7 @@
       "resumed_tokens": 258
     },
     {
-      "label": "bloodflow",
+      "label": "artery",
       "mode": "mtp",
       "prompt_tokens": [
         531,
@@ -272,7 +272,7 @@
             537.5902968705435,
             549.430532946127
           ],
-          "bloodflow": [
+          "artery": [
             328.20806970002104,
             310.93858216398326,
             303.96280777486487,
@@ -283,7 +283,7 @@
         },
         "median_tps": {
           "reference": 588.2425021333893,
-          "bloodflow": 322.7150518227758
+          "artery": 322.7150518227758
         },
         "delta_percent": -45.1391134349559
       },
@@ -297,7 +297,7 @@
             52.90460062761942,
             53.40428171234632
           ],
-          "bloodflow": [
+          "artery": [
             83.40617655660893,
             86.48842540196918,
             88.23146987072742,
@@ -308,7 +308,7 @@
         },
         "median_tps": {
           "reference": 53.76295990969791,
-          "bloodflow": 87.79966177172419
+          "artery": 87.79966177172419
         },
         "delta_percent": 63.30883180389524
       },
@@ -322,7 +322,7 @@
             34.48192309049938,
             34.961035596247356
           ],
-          "bloodflow": [
+          "artery": [
             34.79185396273832,
             34.18477256142254,
             33.97327992686545,
@@ -333,7 +333,7 @@
         },
         "median_tps": {
           "reference": 35.67467720075143,
-          "bloodflow": 34.970366058134445
+          "artery": 34.970366058134445
         },
         "delta_percent": -1.974260730247479
       }
@@ -349,7 +349,7 @@
             561.2267862874388,
             553.0905758730121
           ],
-          "bloodflow": [
+          "artery": [
             327.0815348609872,
             303.3289422574982,
             284.06269841508663,
@@ -360,7 +360,7 @@
         },
         "median_tps": {
           "reference": 543.9503147733199,
-          "bloodflow": 315.20523855924273
+          "artery": 315.20523855924273
         },
         "delta_percent": -42.05256803820436
       },
@@ -374,7 +374,7 @@
             72.0083264364832,
             69.75836130272188
           ],
-          "bloodflow": [
+          "artery": [
             120.90021670129389,
             108.0646260999257,
             114.17001627974298,
@@ -385,7 +385,7 @@
         },
         "median_tps": {
           "reference": 67.43070722185993,
-          "bloodflow": 118.13567304318022
+          "artery": 118.13567304318022
         },
         "delta_percent": 75.19566071655046
       },
@@ -399,7 +399,7 @@
             42.363271908877955,
             41.33371927028887
           ],
-          "bloodflow": [
+          "artery": [
             39.811763611761336,
             36.47936969266998,
             35.5092362687926,
@@ -410,7 +410,7 @@
         },
         "median_tps": {
           "reference": 40.15278109667926,
-          "bloodflow": 38.338228023023426
+          "artery": 38.338228023023426
         },
         "delta_percent": -4.519121774620749
       }
@@ -418,7 +418,7 @@
   },
   "trials": [
     {
-      "schema": "bloodflow-standalone-speed-1",
+      "schema": "artery-standalone-speed-1",
       "label": "reference",
       "mode": "plain",
       "model": "qwen4",
@@ -562,8 +562,8 @@
       "draft_source": "off"
     },
     {
-      "schema": "bloodflow-standalone-speed-1",
-      "label": "bloodflow",
+      "schema": "artery-standalone-speed-1",
+      "label": "artery",
       "mode": "plain",
       "model": "qwen4",
       "prompt_words": 512,
@@ -572,8 +572,8 @@
       "cache_probe": true,
       "samples": {
         "warmup": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "1822eb088ae8b0919035df8ff1d9a36a6f15d3480feb89a7184812fb5435d1eb",
           "response": "def is_prime(n):\n    if",
           "finish_reason": "length",
@@ -601,8 +601,8 @@
           "decode_s": 0.079992625
         },
         "cold0": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "c3f45f77651d02b6f1ec184cb82697cb3b92630635020fa4369c6ab9d4bd8d13",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'red']\nprint(count_colours(colours))\n```\nThis will output:\n```",
           "finish_reason": "length",
@@ -621,8 +621,8 @@
           "decode_s": 1.139004375
         },
         "cold1": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "196c191d51f0256b170ecf541a11d44dfd52bd4acb4f7ef23d706eb768ad6aab",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'green', 'red']\nprint(count_colours(colours))\n```\nThis function takes",
           "finish_reason": "length",
@@ -641,8 +641,8 @@
           "decode_s": 1.098412875
         },
         "cold2": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "079d3a7613aa9b48b6e7f12145d8c2cf9dbc369cdf81294a52c134f5eeff7234",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'red']\nprint(count_colours(colours))\n```\nThis function takes a list of",
           "finish_reason": "length",
@@ -661,8 +661,8 @@
           "decode_s": 1.076713333
         },
         "prefix": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "676b0286462408de7c06dd1468a4cbff59105c39ebef27e1c8be89936127277e",
           "response": " red",
           "finish_reason": "length",
@@ -683,8 +683,8 @@
           "decode_s": 1.333e-06
         },
         "resume": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "45aed4ae8a5c7c730763ca4a2f01280fec1a4e2b44436af8894ba37917789e18",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['brown', 'red', 'green', 'gold', 'silver', 'silver', 'pink', 'blue', 'white', 'red', 'gold', 'grey",
           "finish_reason": "length",
@@ -706,8 +706,8 @@
       "draft_source": "off"
     },
     {
-      "schema": "bloodflow-standalone-speed-1",
-      "label": "bloodflow",
+      "schema": "artery-standalone-speed-1",
+      "label": "artery",
       "mode": "plain",
       "model": "qwen4",
       "prompt_words": 512,
@@ -716,8 +716,8 @@
       "cache_probe": true,
       "samples": {
         "warmup": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "1822eb088ae8b0919035df8ff1d9a36a6f15d3480feb89a7184812fb5435d1eb",
           "response": "def is_prime(n):\n    if",
           "finish_reason": "length",
@@ -745,8 +745,8 @@
           "decode_s": 0.078372458
         },
         "cold0": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "c3f45f77651d02b6f1ec184cb82697cb3b92630635020fa4369c6ab9d4bd8d13",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'red']\nprint(count_colours(colours))\n```\nThis will output:\n```",
           "finish_reason": "length",
@@ -765,8 +765,8 @@
           "decode_s": 1.087356459
         },
         "cold1": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "196c191d51f0256b170ecf541a11d44dfd52bd4acb4f7ef23d706eb768ad6aab",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'green', 'red']\nprint(count_colours(colours))\n```\nThis function takes",
           "finish_reason": "length",
@@ -785,8 +785,8 @@
           "decode_s": 1.076365125
         },
         "cold2": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "079d3a7613aa9b48b6e7f12145d8c2cf9dbc369cdf81294a52c134f5eeff7234",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'red']\nprint(count_colours(colours))\n```\nThis function takes a list of",
           "finish_reason": "length",
@@ -805,8 +805,8 @@
           "decode_s": 1.075909584
         },
         "prefix": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "676b0286462408de7c06dd1468a4cbff59105c39ebef27e1c8be89936127277e",
           "response": " red",
           "finish_reason": "length",
@@ -827,8 +827,8 @@
           "decode_s": 1.167e-06
         },
         "resume": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "45aed4ae8a5c7c730763ca4a2f01280fec1a4e2b44436af8894ba37917789e18",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['brown', 'red', 'green', 'gold', 'silver', 'silver', 'pink', 'blue', 'white', 'red', 'gold', 'grey",
           "finish_reason": "length",
@@ -850,7 +850,7 @@
       "draft_source": "off"
     },
     {
-      "schema": "bloodflow-standalone-speed-1",
+      "schema": "artery-standalone-speed-1",
       "label": "reference",
       "mode": "plain",
       "model": "qwen4",
@@ -994,8 +994,8 @@
       "draft_source": "off"
     },
     {
-      "schema": "bloodflow-standalone-speed-1",
-      "label": "bloodflow",
+      "schema": "artery-standalone-speed-1",
+      "label": "artery",
       "mode": "mtp",
       "model": "qwen4",
       "prompt_words": 512,
@@ -1004,8 +1004,8 @@
       "cache_probe": true,
       "samples": {
         "warmup": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "1822eb088ae8b0919035df8ff1d9a36a6f15d3480feb89a7184812fb5435d1eb",
           "response": "def is_prime(n):\n    if",
           "finish_reason": "length",
@@ -1033,8 +1033,8 @@
           "decode_s": 0.058435583
         },
         "cold0": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "c3f45f77651d02b6f1ec184cb82697cb3b92630635020fa4369c6ab9d4bd8d13",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'red']\nprint(count_colours(colours))\n```\nThis will output:\n```",
           "finish_reason": "length",
@@ -1053,8 +1053,8 @@
           "decode_s": 0.785771958
         },
         "cold1": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "196c191d51f0256b170ecf541a11d44dfd52bd4acb4f7ef23d706eb768ad6aab",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'green', 'red']\nprint(count_colours(colours))\n```\nThis function takes",
           "finish_reason": "length",
@@ -1073,8 +1073,8 @@
           "decode_s": 0.879103583
         },
         "cold2": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "079d3a7613aa9b48b6e7f12145d8c2cf9dbc369cdf81294a52c134f5eeff7234",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'red']\nprint(count_colours(colours))\n```\nThis function takes a list of",
           "finish_reason": "length",
@@ -1093,8 +1093,8 @@
           "decode_s": 0.832092375
         },
         "prefix": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "676b0286462408de7c06dd1468a4cbff59105c39ebef27e1c8be89936127277e",
           "response": " red",
           "finish_reason": "length",
@@ -1115,8 +1115,8 @@
           "decode_s": 7.91e-07
         },
         "resume": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "45aed4ae8a5c7c730763ca4a2f01280fec1a4e2b44436af8894ba37917789e18",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['brown', 'red', 'green', 'gold', 'silver', 'silver', 'pink', 'blue', 'white', 'red', 'gold', 'grey",
           "finish_reason": "length",
@@ -1138,7 +1138,7 @@
       "draft_source": "MTP"
     },
     {
-      "schema": "bloodflow-standalone-speed-1",
+      "schema": "artery-standalone-speed-1",
       "label": "reference",
       "mode": "mtp",
       "model": "qwen4",
@@ -1282,7 +1282,7 @@
       "draft_source": "MTP + copies"
     },
     {
-      "schema": "bloodflow-standalone-speed-1",
+      "schema": "artery-standalone-speed-1",
       "label": "reference",
       "mode": "mtp",
       "model": "qwen4",
@@ -1426,8 +1426,8 @@
       "draft_source": "MTP + copies"
     },
     {
-      "schema": "bloodflow-standalone-speed-1",
-      "label": "bloodflow",
+      "schema": "artery-standalone-speed-1",
+      "label": "artery",
       "mode": "mtp",
       "model": "qwen4",
       "prompt_words": 512,
@@ -1436,8 +1436,8 @@
       "cache_probe": true,
       "samples": {
         "warmup": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "1822eb088ae8b0919035df8ff1d9a36a6f15d3480feb89a7184812fb5435d1eb",
           "response": "def is_prime(n):\n    if",
           "finish_reason": "length",
@@ -1465,8 +1465,8 @@
           "decode_s": 0.057567916
         },
         "cold0": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "c3f45f77651d02b6f1ec184cb82697cb3b92630635020fa4369c6ab9d4bd8d13",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'red']\nprint(count_colours(colours))\n```\nThis will output:\n```",
           "finish_reason": "length",
@@ -1485,8 +1485,8 @@
           "decode_s": 0.759509375
         },
         "cold1": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "196c191d51f0256b170ecf541a11d44dfd52bd4acb4f7ef23d706eb768ad6aab",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'green', 'red']\nprint(count_colours(colours))\n```\nThis function takes",
           "finish_reason": "length",
@@ -1505,8 +1505,8 @@
           "decode_s": 0.798448916
         },
         "cold2": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "079d3a7613aa9b48b6e7f12145d8c2cf9dbc369cdf81294a52c134f5eeff7234",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['red', 'blue', 'green', 'red', 'blue', 'red']\nprint(count_colours(colours))\n```\nThis function takes a list of",
           "finish_reason": "length",
@@ -1525,8 +1525,8 @@
           "decode_s": 0.809953667
         },
         "prefix": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "676b0286462408de7c06dd1468a4cbff59105c39ebef27e1c8be89936127277e",
           "response": " red",
           "finish_reason": "length",
@@ -1547,8 +1547,8 @@
           "decode_s": 1.291e-06
         },
         "resume": {
-          "label": "bloodflow",
-          "engine": "bloodflow",
+          "label": "artery",
+          "engine": "artery",
           "request_sha256": "45aed4ae8a5c7c730763ca4a2f01280fec1a4e2b44436af8894ba37917789e18",
           "response": "def count_colours(colours):\n    colour_counts = {}\n    for colour in colours:\n        if colour in colour_counts:\n            colour_counts[colour] += 1\n        else:\n            colour_counts[colour] = 1\n    return colour_counts\n\ncolours = ['brown', 'red', 'green', 'gold', 'silver', 'silver', 'pink', 'blue', 'white', 'red', 'gold', 'grey",
           "finish_reason": "length",
@@ -1577,8 +1577,8 @@
   "command": "python3 bench/paired.py --model MODEL_DIR --cache-probe",
   "timing": "Cold, 531 prompt tokens and 96 generated. Prefill includes token one. Decode covers the following 95. End-to-end is 96 / HTTP wall seconds.",
   "draft_settings": {
-    "bloodflow": "one MTP proposal",
+    "artery": "one MTP proposal",
     "reference": "four drafts, MTP + copies"
   },
-  "bloodflow_revision": "f3d4bf824008e907d41e4845ba57cf26a3172752"
+  "artery_revision": "f3d4bf824008e907d41e4845ba57cf26a3172752"
 }

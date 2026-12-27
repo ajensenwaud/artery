@@ -1,8 +1,8 @@
-namespace bloodflow
+namespace artery
 
 priv extern service Trial {
-    fn request(mut ids: [u32], mut limit: u32) -> u32 = "bf_request"
-    fn report(ids: [u32], cached: u64, drafted: u64, accepted: u64) = "bf_report"
+    fn request(mut ids: [u32], mut limit: u32) -> u32 = "artery_request"
+    fn report(ids: [u32], cached: u64, drafted: u64, accepted: u64) = "artery_report"
 }
 
 priv fn trial(args: [str]) -> u8 needs { Metal, Trial, std.sys.Fs }

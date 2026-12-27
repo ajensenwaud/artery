@@ -2,7 +2,7 @@
 
 // NSRegularExpression uses UTF-16 indices. Return UTF-8 byte lengths, or zero
 // if the pattern failed to partition the entire input into nonempty matches.
-uint64_t bf_regex_split(const uint8_t *pattern, size_t pattern_len,
+uint64_t artery_regex_split(const uint8_t *pattern, size_t pattern_len,
                         const uint8_t *input, size_t input_len,
                         uint64_t *lengths, size_t capacity) {
     @autoreleasepool {

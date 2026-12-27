@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 // Cache counts are in four-byte allocation units, each holding two BF16s.
 // K and V each have two 256-wide heads. Only sparse contexts need index keys.

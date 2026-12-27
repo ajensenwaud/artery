@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 pub struct GdnPlan {
     qkv: DenseMatrix, z: DenseMatrix, decay: DenseMatrix, beta: DenseMatrix,

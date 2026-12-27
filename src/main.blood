@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 priv fn check_embeddings(dir: str, w: Weights)
     needs { Metal, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, InvalidCheckpoint, GpuError } {
@@ -13,7 +13,7 @@ priv fn check_embeddings(dir: str, w: Weights)
     let cpu = Vec.filled<u16>(2048, 0)
     for r in 0..ids.len() {
         let row = rows[r * 2176..(r + 1) * 2176]
-        if bf_embed8(row[..2048], row[2048..2112], row[2112..], mut cpu) != 1 {
+        if artery_embed8(row[..2048], row[2048..2112], row[2112..], mut cpu) != 1 {
             fail GpuError { reason: "invalid CPU embedding" }
         }
         for j in 0..8192 {
@@ -136,7 +136,7 @@ priv fn run(args: [str]) -> u8 needs { Metal, Regex, std.sys.Fs, std.sys.Stdio, 
     let generate_text = (mode == "generate" || mode == "profile" || mode == "host" || mode == "chat") &&
         (n == 4 || (n == 5 && args[4] == "mtp"))
     if !check && !tokenize && !server && !generate_text {
-        std.sys.Stdio.eprintln("usage: bloodflow check MODEL | tokenize MODEL TEXT | serve MODEL PORT [mtp] [--no-prompt-cache|--reply-cache] [--trace-rows] | {generate|chat|profile|host} MODEL TEXT TOKENS [mtp]")
+        std.sys.Stdio.eprintln("usage: artery check MODEL | tokenize MODEL TEXT | serve MODEL PORT [mtp] [--no-prompt-cache|--reply-cache] [--trace-rows] | {generate|chat|profile|host} MODEL TEXT TOKENS [mtp]")
         return 2
     }
     let dir = args[1]

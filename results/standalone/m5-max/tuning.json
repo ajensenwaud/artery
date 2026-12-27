@@ -2,7 +2,7 @@
   "scope": "Standalone single launch per mode before and after paired-column projections, two-stage argmax and full-prompt snapshots. For comparison against TensorFold use paired.json.",
   "before": [
     {
-      "label": "bloodflow",
+      "label": "artery",
       "mode": "plain",
       "prompt_tokens": [
         531,
@@ -18,7 +18,7 @@
       "resumed_tokens": 129
     },
     {
-      "label": "bloodflow",
+      "label": "artery",
       "mode": "mtp",
       "prompt_tokens": [
         531,
@@ -36,7 +36,7 @@
   ],
   "after": [
     {
-      "label": "bloodflow",
+      "label": "artery",
       "mode": "plain",
       "prompt_tokens": [
         531,
@@ -52,7 +52,7 @@
       "resumed_tokens": 258
     },
     {
-      "label": "bloodflow",
+      "label": "artery",
       "mode": "mtp",
       "prompt_tokens": [
         531,

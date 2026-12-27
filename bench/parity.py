@@ -36,7 +36,7 @@ def startup(log, label, mode, args):
     else:
         flags = (f'mtp: {mode == "mtp"}; prompt rows: 16; cache: {not args.no_prompt_cache}; '
                  f'reply cache: {args.reply_cache}').lower()
-        require(f'serving qwen4 at {args.base}/v1; context: 8192; {flags}' in text, f'unexpected Bloodflow flags: {log}')
+        require(f'serving qwen4 at {args.base}/v1; context: 8192; {flags}' in text, f'unexpected Artery flags: {log}')
     source = speed.draft_source(SimpleNamespace(label=label, mode=mode, model='qwen4', base=args.base, server_log=log))
     require(source in (('MTP', 'MTP + copies') if mode == 'mtp' else ('off',)), f'wrong draft source: {source}')
     return source
@@ -75,7 +75,7 @@ def trace(label, lines, samples):
         native_trace(lines, samples)
     else:
         rows = [json.loads(line[6:]) for line in lines if line.startswith('rows: ')]
-        require(len(rows) == len(samples), 'missing or extra Bloodflow trace requests')
+        require(len(rows) == len(samples), 'missing or extra Artery trace requests')
         for (fill, decode), row in zip(rows, samples):
             row['fill'], row['decode'] = fill, decode
     for row in samples:
@@ -116,7 +116,7 @@ def difference(a, b):
     for i in range(max(len(a), len(b))):
         x, y = a[i] if i < len(a) else None, b[i] if i < len(b) else None
         if x != y:
-            return dict(index=i, reference=x, bloodflow=y)
+            return dict(index=i, reference=x, artery=y)
     return None
 
 
@@ -141,7 +141,7 @@ def main():
     args.base = f'http://{run.HOST}:{args.port}'
     args.output.mkdir(parents=True, exist_ok=True)
     meta = run.metadata(args)
-    report = dict(schema='bloodflow-native-parity-1', metadata=dict(meta, checkpoint=args.model.name),
+    report = dict(schema='artery-native-parity-1', metadata=dict(meta, checkpoint=args.model.name),
                   context=8192, lanes=1, prompt_window=16, profiles={})
     mismatches = 0
     for name, mode, cache in [('plain', 'plain', False), ('mtp', 'mtp', False),
@@ -153,12 +153,12 @@ def main():
         sources, results = {}, {}
         for label in args.labels:
             sources[label], results[label] = capture(args, label, mode, cache, prompts)
-        checks = {key: compare(results['reference'][key], results['bloodflow'][key]) for key in prompts}
+        checks = {key: compare(results['reference'][key], results['artery'][key]) for key in prompts}
         command, env = run.launch('reference', mode, args)
-        blood, _ = run.launch('bloodflow', mode, args)
+        artery, _ = run.launch('artery', mode, args)
         flags = {k: v for k, v in env.items() if k.startswith(('TF_', 'TENSORFOLD_'))}
         flags['TF_LANE_TRACE'] = Path(flags['TF_LANE_TRACE']).name
-        report['profiles'][name] = dict(draft_sources=sources, reference_args=command[3:], bloodflow_args=blood[3:],
+        report['profiles'][name] = dict(draft_sources=sources, reference_args=command[3:], artery_args=artery[3:],
                                         reference_env=flags, samples=checks)
         for key, check in checks.items():
             print(name, key, check['differences'] or 'observations match', check['first_token_difference'] or '', flush=True)

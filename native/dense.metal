@@ -128,7 +128,7 @@ template<typename Matrix>
 inline void dense_batch(Matrix w, device const float4 *x, device float *y,
                         constant uint *args, uint2 group, uint tid, threadgroup float *partial) {
     if (args[0] == 1) dense_tile<1>(w, x, y, args, group, tid, partial);
-#if defined(BF_PAIR_TILE)
+#if defined(ARTERY_PAIR_TILE)
     // MTP verifies two real rows. Do not load and reduce the second row three times.
     else if (args[0] == 2) dense_tile<2>(w, x, y, args, group, tid, partial);
 #endif

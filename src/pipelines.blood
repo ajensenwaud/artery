@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 // Slot numbers are private to Blood. The Metal bridge only stores and indexes handles.
 priv struct Kernel { slot: u32, name: str }

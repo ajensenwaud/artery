@@ -7,7 +7,7 @@ from http.client import HTTPConnection
 from urllib.parse import urlsplit
 
 
-LABELS = ('reference', 'bloodflow')
+LABELS = ('reference', 'artery')
 
 
 def require(ok, message):
@@ -79,8 +79,8 @@ def complete(base, label, body):
         prefill, decode = meta['prefill_seconds'], meta['seconds']
         require(token_sha(meta['token_ids']) == meta['token_sha256'], 'token SHA-256 mismatch')
     else:
-        meta = reply['bloodflow']
-        require(meta['engine'] == 'bloodflow', 'wrong engine')
+        meta = reply['artery']
+        require(meta['engine'] == 'artery', 'wrong engine')
         prompt = meta['prompt_token_ids']
         mtp, drafted, accepted = meta['mtp'], meta['drafts'], meta['accepted']
         prefill, decode = meta['prefill_ns'] / 1e9, meta['decode_ns'] / 1e9
@@ -105,7 +105,7 @@ def complete(base, label, body):
 def validate(row, label, body, mode='plain'):
     """Recheck the evidence on disk too. A length finish is valid only at the requested cap."""
     require(row['label'] == label and row['request_sha256'] == digest(body), 'different inputs or server')
-    require(row['engine'] and (label != 'bloodflow' or row['engine'] == label), 'wrong engine')
+    require(row['engine'] and (label != 'artery' or row['engine'] == label), 'wrong engine')
     for count, ids, sha in [('prompt_tokens', 'prompt_token_ids', 'prompt_sha256'),
                             ('completion_tokens', 'token_ids', 'token_sha256')]:
         require(token_sha(row[ids]) == row[sha], f'inconsistent {sha}')

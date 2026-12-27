@@ -15,17 +15,17 @@ class ParityTest(unittest.TestCase):
             self.assertEqual(cmd[cmd.index(flag) + 1], value)
         self.assertEqual(env['TF_X3_COPY_CAP'], '0')
         self.assertEqual(env['TF_LANE_TRACE'], 'test.jsonl')
-        cmd, _ = run.launch('bloodflow', 'mtp', args)
+        cmd, _ = run.launch('artery', 'mtp', args)
         self.assertEqual(cmd[-3:], ['mtp', '--no-prompt-cache', '--trace-rows'])
         args.no_prompt_cache = False
         args.reply_cache = True
-        cmd, _ = run.launch('bloodflow', 'plain', args)
+        cmd, _ = run.launch('artery', 'plain', args)
         self.assertEqual(cmd[-2:], ['--reply-cache', '--trace-rows'])
         cmd, _ = run.launch('reference', 'plain', args)
         self.assertEqual(cmd[cmd.index('--prompt-cache-gib') + 1], '2')
         self.assertNotIn('--reply-cache', cmd)
         args.reply_cache = False
-        cmd, _ = run.launch('bloodflow', 'plain', args)
+        cmd, _ = run.launch('artery', 'plain', args)
         self.assertNotIn('--reply-cache', cmd)
 
     def test_startup(self):
@@ -46,9 +46,9 @@ class ParityTest(unittest.TestCase):
         flags = f'serving qwen4 at {args.base}/v1; context: 8192; mtp: true; prompt rows: 16; cache: true'
         log.read_text.return_value = flags + '; reply cache: false'
         with self.assertRaises(ValueError):
-            parity.startup(log, 'bloodflow', 'mtp', args)
+            parity.startup(log, 'artery', 'mtp', args)
         log.read_text.return_value = flags + '; reply cache: true'
-        self.assertEqual(parity.startup(log, 'bloodflow', 'mtp', args), 'MTP')
+        self.assertEqual(parity.startup(log, 'artery', 'mtp', args), 'MTP')
 
     def test_rows(self):
         def event(kind, a, b):
@@ -58,7 +58,7 @@ class ParityTest(unittest.TestCase):
         row = dict(prompt_tokens=19, completion_tokens=3, cached_tokens=2)
         other = row.copy()
         parity.trace('reference', lines, [row])
-        parity.trace('bloodflow', ['rows: [[16,1],[1,2]]'], [other])
+        parity.trace('artery', ['rows: [[16,1],[1,2]]'], [other])
         self.assertEqual(row, other)
         lines[1] = event('fill', 0, 18)
         parity.trace('reference', lines, [row])
@@ -67,7 +67,7 @@ class ParityTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parity.trace('reference', broken, [row])
         with self.assertRaises(ValueError):
-            parity.trace('bloodflow', ['rows: [[16],[1,2]]'], [other])
+            parity.trace('artery', ['rows: [[16],[1,2]]'], [other])
 
     def test_differences(self):
         a = dict(request_sha256='x', prompt_sha256='y', prompt_tokens=2, prompt_token_ids=[0, 1],
@@ -78,5 +78,5 @@ class ParityTest(unittest.TestCase):
         other = parity.compare(a, dict(a, fill=[1, 1], decode=[1, 1, 1]))
         self.assertEqual(other['differences'], ['fill', 'decode'])
         self.assertIsNone(other['first_token_difference'])
-        self.assertEqual(parity.difference([1, 2], [1, 4]), dict(index=1, reference=2, bloodflow=4))
-        self.assertEqual(parity.difference([1], [1, 2]), dict(index=1, reference=None, bloodflow=2))
+        self.assertEqual(parity.difference([1, 2], [1, 4]), dict(index=1, reference=2, artery=4))
+        self.assertEqual(parity.difference([1], [1, 2]), dict(index=1, reference=None, artery=2))

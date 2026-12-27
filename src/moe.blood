@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 priv enum MoeExperts {
     Draft { gu: Buf, down: Buf, shared_gate: DenseMatrix, shared_up: DenseMatrix, shared_down: DenseMatrix },

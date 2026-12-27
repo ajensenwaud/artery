@@ -7,7 +7,7 @@
   ],
   "binaries": {
     "tensorfold-native": "b9793d12057d17db31f6c3863d8abfcbb311515adc144cc33e063a0303fb9339",
-    "bloodflow-server": "b111885a702bd5aa0fc5d46a4172adda77fd3e700122f6cb2f3eda6e6b68adaf"
+    "artery-server": "b111885a702bd5aa0fc5d46a4172adda77fd3e700122f6cb2f3eda6e6b68adaf"
   },
   "token_parity": true,
   "summary": {
@@ -22,7 +22,7 @@
             623.6055938732638,
             623.1462613506636
           ],
-          "bloodflow": [
+          "artery": [
             624.3356350385122,
             625.7056805359678,
             625.1914331145392,
@@ -33,7 +33,7 @@
         },
         "median_tps": {
           "reference": 623.3981341391861,
-          "bloodflow": 625.4485568252535
+          "artery": 625.4485568252535
         },
         "delta_percent": 0.32891062288766815
       },
@@ -47,7 +47,7 @@
             58.47603004528214,
             58.461884735778966
           ],
-          "bloodflow": [
+          "artery": [
             58.355965015350705,
             58.3779038694892,
             58.39197715918778,
@@ -58,7 +58,7 @@
         },
         "median_tps": {
           "reference": 58.46249860209578,
-          "bloodflow": 58.45675385815824
+          "artery": 58.45675385815824
         },
         "delta_percent": -0.00982637429960409
       }
@@ -74,7 +74,7 @@
             576.4749719963661,
             569.5966483167356
           ],
-          "bloodflow": [
+          "artery": [
             584.8237142827802,
             584.8413323364807,
             584.7383028817247,
@@ -85,7 +85,7 @@
         },
         "median_tps": {
           "reference": 583.0545576820641,
-          "bloodflow": 584.7281364808664
+          "artery": 584.7281364808664
         },
         "delta_percent": 0.28703639766674005
       },
@@ -99,7 +99,7 @@
             76.21854906759661,
             76.15780659103714
           ],
-          "bloodflow": [
+          "artery": [
             76.2905499962984,
             76.18084827539708,
             76.29057554413262,
@@ -110,7 +110,7 @@
         },
         "median_tps": {
           "reference": 76.23282533724223,
-          "bloodflow": 76.2905627702155
+          "artery": 76.2905627702155
         },
         "delta_percent": 0.07573828297435803
       }
@@ -118,7 +118,7 @@
   },
   "trials": [
     {
-      "schema": "bloodflow-speed-1",
+      "schema": "artery-speed-1",
       "label": "reference",
       "mode": "plain",
       "draft_source": "off",
@@ -265,8 +265,8 @@
       }
     },
     {
-      "schema": "bloodflow-speed-1",
-      "label": "bloodflow",
+      "schema": "artery-speed-1",
+      "label": "artery",
       "mode": "plain",
       "draft_source": "off",
       "model": "qwen4",
@@ -412,8 +412,8 @@
       }
     },
     {
-      "schema": "bloodflow-speed-1",
-      "label": "bloodflow",
+      "schema": "artery-speed-1",
+      "label": "artery",
       "mode": "plain",
       "draft_source": "off",
       "model": "qwen4",
@@ -559,7 +559,7 @@
       }
     },
     {
-      "schema": "bloodflow-speed-1",
+      "schema": "artery-speed-1",
       "label": "reference",
       "mode": "plain",
       "draft_source": "off",
@@ -706,8 +706,8 @@
       }
     },
     {
-      "schema": "bloodflow-speed-1",
-      "label": "bloodflow",
+      "schema": "artery-speed-1",
+      "label": "artery",
       "mode": "mtp",
       "draft_source": "MTP + copies",
       "model": "qwen4",
@@ -853,7 +853,7 @@
       }
     },
     {
-      "schema": "bloodflow-speed-1",
+      "schema": "artery-speed-1",
       "label": "reference",
       "mode": "mtp",
       "draft_source": "MTP + copies",
@@ -1000,7 +1000,7 @@
       }
     },
     {
-      "schema": "bloodflow-speed-1",
+      "schema": "artery-speed-1",
       "label": "reference",
       "mode": "mtp",
       "draft_source": "MTP + copies",
@@ -1147,8 +1147,8 @@
       }
     },
     {
-      "schema": "bloodflow-speed-1",
-      "label": "bloodflow",
+      "schema": "artery-speed-1",
+      "label": "artery",
       "mode": "mtp",
       "draft_source": "MTP + copies",
       "model": "qwen4",

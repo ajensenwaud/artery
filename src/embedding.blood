@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 priv fn unpack_bf16(bytes: [u8], i: u64) -> f32 {
     let bits = (bytes[i].to_u32() << 16) | (bytes[i + 1].to_u32() << 24)
@@ -17,7 +17,7 @@ priv fn round_bf16(x: f32) -> u16 {
 }
 
 // Independent scalar check of the production Metal embedding kernel.
-pub fn bf_embed8(codes: [u8], scales: [u8], biases: [u8], mut dst: [u16]) -> u8 {
+pub fn artery_embed8(codes: [u8], scales: [u8], biases: [u8], mut dst: [u16]) -> u8 {
     if codes.len() != 2048 || dst.len() != 2048 || scales.len() != 64 || biases.len() != 64 { return 0 }
     for group in 0..32 {
         let scale = unpack_bf16(scales, group * 2)
@@ -37,6 +37,6 @@ test "BF16 half-way values round to the even neighbour" {
 
 test "invalid embedding spans are rejected before writing" {
     let dst = Vec.filled<u16>(2048, 17)
-    assert bf_embed8([], [], [], mut dst) == 0
+    assert artery_embed8([], [], [], mut dst) == 0
     assert dst[0] == 17
 }

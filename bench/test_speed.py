@@ -40,7 +40,7 @@ def server(label, mtp, cached=0):
                                           token_sha256=protocol.token_sha(ids))
             response['speculative'] = dict(drafted=drafted, accepted=0)
         else:
-            response['bloodflow'] = dict(meta, mtp=mtp, drafts=drafted, accepted=0, prompt_token_ids=prompt,
+            response['artery'] = dict(meta, mtp=mtp, drafts=drafted, accepted=0, prompt_token_ids=prompt,
                                          prefill_ns=250000000, decode_ns=2000000000)
         return response, 3
     return post
@@ -52,7 +52,7 @@ class SpeedTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
-    def benchmark(self, label='bloodflow', mode='plain', source='MTP + copies', cached=6):
+    def benchmark(self, label='artery', mode='plain', source='MTP + copies', cached=6):
         log = self.root / 'server.log'
         if label == 'reference':
             source = source if mode == 'mtp' else 'off'
@@ -67,16 +67,16 @@ class SpeedTests(unittest.TestCase):
     def test_matching_cold_prompts_and_server_timings(self):
         ref = self.benchmark('reference')
         requests = self.requests
-        bf = self.benchmark(cached=0)
+        artery = self.benchmark(cached=0)
         self.assertEqual(requests, self.requests)
         self.assertTrue(all(not b['stream'] and b['return_token_ids'] and b['ignore_eos'] and b['temperature'] == 0
                             for b in requests))
         self.assertNotEqual(requests[1]['prompt'][0], requests[2]['prompt'][0])
         self.assertEqual(requests[1]['prompt'][1:], requests[2]['prompt'][1:])
-        self.assertTrue(speed.compare([ref, bf])['token_parity'])
+        self.assertTrue(speed.compare([ref, artery])['token_parity'])
         self.assertEqual(speed.summary(ref)['resumed_tokens'], 6)
-        self.assertEqual(speed.summary(bf)['resumed_tokens'], 0)
-        for r in (ref, bf):
+        self.assertEqual(speed.summary(artery)['resumed_tokens'], 0)
+        for r in (ref, artery):
             self.assertEqual(speed.summary(r)['median_prefill_tps'], r['samples']['cold0']['prompt_tokens'] / 0.25)
             self.assertEqual(speed.summary(r)['median_decode_tps'], 3.5)
             self.assertEqual(speed.summary(r)['median_end_to_end_tps'], 8 / 3)
@@ -101,17 +101,17 @@ class SpeedTests(unittest.TestCase):
                 host.validate(changed, first, mtp)
 
     def test_drift_is_reported_not_discarded(self):
-        ref, bf = self.benchmark('reference'), self.benchmark()
-        sample = bf['samples']['cold1']
+        ref, artery = self.benchmark('reference'), self.benchmark()
+        sample = artery['samples']['cold1']
         sample['token_ids'][1] += 1
         sample['token_sha256'] = protocol.token_sha(sample['token_ids'])
         sample['prompt_token_ids'][1] += 1
         sample['prompt_sha256'] = protocol.token_sha(sample['prompt_token_ids'])
-        comparison = speed.compare([bf, ref])
+        comparison = speed.compare([artery, ref])
         self.assertFalse(comparison['token_parity'])
         self.assertEqual(comparison['comparisons'][0]['changed_tokens'], ['cold1'])
         self.assertEqual(comparison['comparisons'][0]['changed_prompts'], ['cold1'])
-        self.assertIsNone(speed.compare([bf])['token_parity'])
+        self.assertIsNone(speed.compare([artery])['token_parity'])
 
     def test_reject_unverified_samples(self):
         mtp = self.benchmark(mode='mtp')
@@ -135,24 +135,27 @@ class SpeedTests(unittest.TestCase):
     def test_balanced_pairing_and_standalone(self):
         modes = ('plain', 'mtp')
         trials = [self.benchmark(label, mode) for label, mode in paired.schedule(modes, protocol.LABELS)]
-        self.assertEqual([t['label'][0] for t in trials], list('rbbrbrrb'))
+        self.assertEqual([t['label'] for t in trials], [
+            'reference', 'artery', 'artery', 'reference',
+            'artery', 'reference', 'reference', 'artery',
+        ])
         result = paired.analyse(trials, modes, protocol.LABELS)
         self.assertEqual(result['summary']['mtp']['decode']['delta_percent'], 0)
         self.assertEqual(len(result['summary']['plain']['decode']['tps']['reference']), 4)
         with self.assertRaisesRegex(ValueError, 'unbalanced'):
             paired.analyse(trials[:-1], modes, protocol.LABELS)
-        solo = [t for t in trials if t['label'] == 'bloodflow']
-        data = paired.analyse(solo, modes, ('bloodflow',))
+        solo = [t for t in trials if t['label'] == 'artery']
+        data = paired.analyse(solo, modes, ('artery',))
         self.assertNotIn('delta_percent', data['summary']['plain']['decode'])
 
     def test_reference_revision_is_bound_to_the_executable(self):
         ref = self.root / 'tensorfold-native'
         ref.write_bytes(b'upstream')
-        (self.root / 'bloodflow.metallib').write_bytes(b'library')
+        (self.root / 'artery.metallib').write_bytes(b'library')
         revision = 'a' * 40
         ref.with_suffix('.revision').write_text(f'{revision} {hashlib.sha256(ref.read_bytes()).hexdigest()}\n')
         args = SimpleNamespace(model=self.root, labels=['reference'])
-        with patch.dict(run.BINARIES, reference=ref, bloodflow=self.root / 'bloodflow'):
+        with patch.dict(run.BINARIES, reference=ref, artery=self.root / 'artery'):
             self.assertEqual(run.metadata(args)['reference_revision'], revision)
             ref.write_bytes(b'stale')
             with self.assertRaisesRegex(ValueError, 'TensorFold binary changed'):
@@ -162,9 +165,9 @@ class SpeedTests(unittest.TestCase):
     def test_launch_modes_and_health(self):
         args = SimpleNamespace(model=self.root, port=8000)
         for mode in ('plain', 'mtp'):
-            command, env = run.launch('bloodflow', mode, args)
+            command, env = run.launch('artery', mode, args)
             self.assertIsNone(env)
-            self.assertEqual(command, ['build/bin/bloodflow', 'serve', str(self.root), '8000'] +
+            self.assertEqual(command, ['build/bin/artery', 'serve', str(self.root), '8000'] +
                              (['mtp'] if mode == 'mtp' else []))
             cmd, env = run.launch('reference', mode, args)
             self.assertEqual(cmd[:3], ['build/bin/tensorfold-native', 'serve', str(self.root)])
@@ -180,19 +183,19 @@ class SpeedTests(unittest.TestCase):
 
     def test_quick_standalone_cli_needs_no_reference_or_datasets(self):
         (self.root / 'config.json').write_text('{}')
-        binary = self.root / 'bloodflow'
+        binary = self.root / 'artery'
         binary.write_bytes(b'fake')
-        (self.root / 'bloodflow.metallib').write_bytes(b'library')
+        (self.root / 'artery.metallib').write_bytes(b'library')
 
         @contextmanager
         def serve(label, mode, args, name):
-            self.assertEqual(label, 'bloodflow')
+            self.assertEqual(label, 'artery')
             with patch.object(protocol, 'post', side_effect=server(label, mode == 'mtp')):
                 yield self.root / name
 
         argv = ['run.py', '--model', str(self.root), '--quick', '--standalone-only']
         with patch.object(run, 'RUNS', self.root), patch.object(run, 'serve', serve), \
-                patch.object(run, 'BINARIES', {'bloodflow': binary}), patch('sys.argv', argv), \
+                patch.object(run, 'BINARIES', {'artery': binary}), patch('sys.argv', argv), \
                 redirect_stdout(io.StringIO()):
             run.main()
             paired.main()

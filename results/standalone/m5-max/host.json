@@ -8,7 +8,7 @@
     "native": "5576dacf5fdfcec7186241a2c213062e1255577611e0428fdaf8d40829b4c080",
     "pgo": "13bfbc3b3191319962b3b70a1ac231afea86380de2be9a9581d5c73a66b50acd"
   },
-  "bloodflow_metallib_sha256": "776ea0fe2f1b84f6d701ae74ca1c1251a4477c21fc8fd472400dc77567755219",
+  "artery_metallib_sha256": "776ea0fe2f1b84f6d701ae74ca1c1251a4477c21fc8fd472400dc77567755219",
   "cpu": "Apple M5 Max",
   "toolchain": "Blood 0.0.25",
   "revision": "8c8c3b6ad20040356ebeb2345ffb931e54eeb487",

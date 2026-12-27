@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 @derive(Show)
 pub struct InvalidCheckpoint { pub reason: str }

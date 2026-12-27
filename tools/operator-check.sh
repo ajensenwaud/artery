@@ -26,4 +26,4 @@ for name in ('weight_only', 'weight_only_wide'):
 PY
 xcrun clang -mmacosx-version-min=15.0 -fobjc-arc -Wall -Wextra -Werror -framework Foundation -framework Metal \
     bench/operator_check.m -o "$out/operator-check"
-"$out/operator-check" "$out" build/bin/bloodflow.metallib
+"$out/operator-check" "$out" build/bin/artery.metallib

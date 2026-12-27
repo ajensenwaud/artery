@@ -201,7 +201,7 @@ def receipt_dir(root, context, resume):
     return root / session
 
 
-def run(url, model, seed, limit, label='bloodflow', **options):
+def run(url, model, seed, limit, label='artery', **options):
     return next(rounds(url, model, seed, limit, label, **options))
 
 
@@ -302,7 +302,7 @@ def main():
     parser.add_argument('--url', help='server root, e.g. http://127.0.0.1:8080')
     parser.add_argument('--model', help='served model ID (use the same ID on both servers)')
     parser.add_argument('--seed', type=int, default=42)
-    parser.add_argument('--label', choices=protocol.LABELS, default='bloodflow')
+    parser.add_argument('--label', choices=protocol.LABELS, default='artery')
     size = parser.add_mutually_exclusive_group()
     size.add_argument('--limit', type=int, default=14, help='questions per dataset (default 14)')
     size.add_argument('--full', action='store_true', help='run both complete test splits')

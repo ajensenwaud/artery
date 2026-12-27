@@ -7,16 +7,16 @@ mkdir -p "$out"/{original,pair,package/lib,package/src}
 tools/native.sh matched
 src=$out/upstream/$(cat "$out/upstream/revision")/zig/src
 
-# The original is the existing Bloodflow operator ABI, not the stock TensorFold GPU backend.
-cp build/bin/bloodflow.metallib "$out/original/"
-xcrun metal "$@" -DBF_PAIR_TILE=1 -c native/dense.metal -o "$out/dense.air"
-xcrun metallib "$out/dense.air" build/air/{draft,gdn,indexed,moe,ple}.air -o "$out/pair/bloodflow.metallib"
+# The original is the existing Artery operator ABI, not the stock TensorFold GPU backend.
+cp build/bin/artery.metallib "$out/original/"
+xcrun metal "$@" -DARTERY_PAIR_TILE=1 -c native/dense.metal -o "$out/dense.air"
+xcrun metallib "$out/dense.air" build/air/{draft,gdn,indexed,moe,ple}.air -o "$out/pair/artery.metallib"
 
-xcrun clang -O3 -mmacosx-version-min=15.0 -fobjc-arc -Wall -Wextra -Werror -DBF_MATCHED -c native/device.m -o "$out/device.o"
+xcrun clang -O3 -mmacosx-version-min=15.0 -fobjc-arc -Wall -Wextra -Werror -DARTERY_MATCHED -c native/device.m -o "$out/device.o"
 xcrun libtool -static -o "$out/package/lib/libmatched.a" "$out/device.o"
 cp shared/package.blood "$out/package/"
 cp shared/driver.blood src/{checkpoint,dense,device,gdn,generate,graph,indexed,moe,pipelines,plan,ple,policy,state,weights}.blood "$out/package/src/"
-(cd "$out/package" && BLOOD_CPU=native "$blood" build --release --opt 3 --lto thin -o ../original/bloodflow)
+(cd "$out/package" && BLOOD_CPU=native "$blood" build --release --opt 3 --lto thin -o ../original/artery)
 
 # Derive the slot ABI, not the execution sequence. Zig schedules the graph independently.
 python3 - "$out/slots.zig" <<'PY'
@@ -46,4 +46,4 @@ zig build-exe -O ReleaseSafe -mcpu=native -lc -lobjc -framework Foundation -fram
     -Mhybrid_graph="$src/families/flashnext/forward_graph.zig" -Maccept="$src/core/lanes/accept.zig" \
     -Mcore="$src/core/matched.zig" -Mtfq6_format="$src/core/tfq6_format.zig" \
     -femit-bin="$out/original/tensorfold"
-cp "$out/original/"{bloodflow,tensorfold} "$out/pair/"
+cp "$out/original/"{artery,tensorfold} "$out/pair/"

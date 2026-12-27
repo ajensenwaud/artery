@@ -31,8 +31,8 @@ def inspect(root, paired, label, complete):
     identity = context['identity']
     require(identity['binary'] == paired['binary_sha256'][label] and
             identity['manifest'] == paired['checkpoint_manifest_sha256'], 'different build or checkpoint')
-    if label == 'bloodflow':
-        require(identity['metallib'] == paired['bloodflow_metallib_sha256'], 'different Metal library')
+    if label == 'artery':
+        require(identity['metallib'] == paired['artery_metallib_sha256'], 'different Metal library')
     else:
         require(identity['environment'] == paired['reference_env'], 'different reference environment')
     report = dict(context, datasets={})
@@ -68,17 +68,17 @@ def inspect(root, paired, label, complete):
 
 def audit(root, output, publish):
     paired = load(output / 'paired.json')
-    data = {key: paired[key] for key in ('checkpoint', 'model', 'bloodflow_revision', 'reference_revision',
-                                        'binary_sha256', 'bloodflow_metallib_sha256', 'checkpoint_manifest_sha256')}
+    data = {key: paired[key] for key in ('checkpoint', 'model', 'artery_revision', 'reference_revision',
+                                        'binary_sha256', 'artery_metallib_sha256', 'checkpoint_manifest_sha256')}
     reports = {}
     for label in protocol.LABELS:
         reports[label], data[label] = inspect(root, paired, label, publish)
     if not publish:
         return
     summary = load(root / 'summary.json')
-    for key in ('binary_sha256', 'bloodflow_metallib_sha256', 'checkpoint_manifest_sha256'):
+    for key in ('binary_sha256', 'artery_metallib_sha256', 'checkpoint_manifest_sha256'):
         require(paired[key] == summary[key], f'inconsistent {key}')
-    comparison = quality.compare(reports['reference'], reports['bloodflow'])
+    comparison = quality.compare(reports['reference'], reports['artery'])
     require(comparison == summary['quality_comparison'], 'comparison differs from verified receipts')
     data.update(protocol=quality.PROTOCOL, sources=quality.SOURCES, settings=quality.settings('qwen4', 42))
     data['comparison'] = {name: {k: len(v) if isinstance(v, list) else v for k, v in values.items()}

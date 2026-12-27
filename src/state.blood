@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 pub const WIDE_BYTES: u64 = 8192 * 4
 // Keep 32-row storage for controlled runs. Stock Qwen4 TFQ uses 16 on either Metal queue.

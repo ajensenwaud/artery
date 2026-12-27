@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 priv const PLE_ROOT: str = "model.language_model.layers.1.ple"
 priv const PLE_EOS: u32 = 248044

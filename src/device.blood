@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 @derive(Show)
 pub struct GpuError { pub reason: str }
@@ -7,19 +7,19 @@ pub struct GpuError { pub reason: str }
 pub struct Buf { pub id: u64, pub offset: u64, pub size: u64 }
 
 pub extern service Metal {
-    fn open() -> u8 = "bf_open"
-    fn close() = "bf_close"
-    fn time() -> u64 = "bf_time"
-    fn phase(id: u32) -> u64 = "bf_phase"
-    fn alloc(size: u64) -> u64 = "bf_alloc"
-    fn map(path: [u8], mut length: u64) -> u64 = "bf_map"
-    fn host_copy(src: Buf, dst: Buf) -> u8 = "bf_host_copy"
-    fn download(b: Buf, mut data: [u8]) -> u8 = "bf_download"
-    fn upload(b: Buf, data: [u8]) -> u8 = "bf_upload"
-    fn blit(src: Buf, dst: Buf, zero: u8) -> u8 = "bf_blit"
-    fn pipeline(slot: u32, name: [u8]) -> u8 = "bf_pipeline"
-    fn dispatch(slot: u32, bufs: [Buf], args: [u32], gx: u64, gy: u64, threads: u64) -> u8 = "bf_dispatch"
-    fn end(submit: u8) -> u8 = "bf_end"
+    fn open() -> u8 = "artery_open"
+    fn close() = "artery_close"
+    fn time() -> u64 = "artery_time"
+    fn phase(id: u32) -> u64 = "artery_phase"
+    fn alloc(size: u64) -> u64 = "artery_alloc"
+    fn map(path: [u8], mut length: u64) -> u64 = "artery_map"
+    fn host_copy(src: Buf, dst: Buf) -> u8 = "artery_host_copy"
+    fn download(b: Buf, mut data: [u8]) -> u8 = "artery_download"
+    fn upload(b: Buf, data: [u8]) -> u8 = "artery_upload"
+    fn blit(src: Buf, dst: Buf, zero: u8) -> u8 = "artery_blit"
+    fn pipeline(slot: u32, name: [u8]) -> u8 = "artery_pipeline"
+    fn dispatch(slot: u32, bufs: [Buf], args: [u32], gx: u64, gy: u64, threads: u64) -> u8 = "artery_dispatch"
+    fn end(submit: u8) -> u8 = "artery_end"
 }
 
 pub fn slice(b: Buf, offset: u64, size: u64) -> Buf fails { GpuError } {

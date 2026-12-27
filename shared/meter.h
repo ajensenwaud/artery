@@ -9,8 +9,8 @@ static struct Phase prefill, decode, *current;
 static uint64_t started, threadStarted, requestStart;
 static bool dump;
 
-uint64_t bf_phase(uint32_t id) {
-    uint64_t now = bf_time();
+uint64_t artery_phase(uint32_t id) {
+    uint64_t now = artery_time();
     uint64_t cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
     if (current) {
         current->wall = now - started;
@@ -63,15 +63,15 @@ static void recordCommand(id<MTLCommandBuffer> cmd, uint64_t elapsed) {
 
 // Pre-tokenized requests: little-endian count, limit, then count u32 IDs.
 // This single serial transport keeps tokenizer and HTTP work out of A and B.
-uint32_t bf_request(uint32_t *ids, size_t capacity, uint32_t *limit) {
+uint32_t artery_request(uint32_t *ids, size_t capacity, uint32_t *limit) {
     uint32_t header[2];
     size_t n = fread(header, 1, sizeof header, stdin);
     if (!n && feof(stdin)) return 0;
     if (n != sizeof header || !header[0] || header[0] >= capacity || !header[1] ||
         header[1] > capacity - header[0] || fread(ids, sizeof(*ids), header[0], stdin) != header[0]) return UINT32_MAX;
     *limit = header[1];
-    dump = getenv("BF_TRACE") != NULL;
-    requestStart = bf_time();
+    dump = getenv("ARTERY_TRACE") != NULL;
+    requestStart = artery_time();
     return header[0];
 }
 static void printPhase(const struct Phase *p) {
@@ -79,8 +79,8 @@ static void printPhase(const struct Phase *p) {
            "\"commands\":%llu,\"dispatches\":%llu,\"copies\":%llu,\"trace\":\"%016llx\"}",
            p->wall, p->cpu, p->gpu, p->wait, p->commands, p->dispatches, p->pairs, p->trace);
 }
-void bf_report(const uint32_t *ids, size_t n, uint64_t cached, uint64_t drafted, uint64_t accepted) {
-    uint64_t elapsed = bf_time() - requestStart;
+void artery_report(const uint32_t *ids, size_t n, uint64_t cached, uint64_t drafted, uint64_t accepted) {
+    uint64_t elapsed = artery_time() - requestStart;
     printf("{\"elapsed_ns\":%llu,\"cached\":%llu,\"drafted\":%llu,\"accepted\":%llu,\"prefill\":",
            elapsed, cached, drafted, accepted);
     printPhase(&prefill);

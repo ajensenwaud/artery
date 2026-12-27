@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 priv enum Attention {
     Delta(GdnPlan),

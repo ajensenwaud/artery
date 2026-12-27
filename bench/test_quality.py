@@ -27,7 +27,7 @@ def reply(text, finish='stop', thinking=False, n=1):
     return {
         'choices': [{'message': {'content': text}, 'finish_reason': finish}],
         'usage': {'prompt_tokens': 20, 'completion_tokens': n, 'total_tokens': 20 + n},
-        'bloodflow': {'engine': 'bloodflow', 'sampling': 'greedy', 'enable_thinking': thinking,
+        'artery': {'engine': 'artery', 'sampling': 'greedy', 'enable_thinking': thinking,
                       'token_ids': [ord(text[0])] * n if n else [], 'prompt_token_ids': [123] * 20,
                       'mtp': False, 'drafts': 0, 'accepted': 0, 'prefill_ns': 100, 'decode_ns': 100},
     }, 0.1
@@ -47,17 +47,17 @@ class QualityTests(unittest.TestCase):
     @patch.object(quality.protocol, 'post')
     def test_eos_only_and_single_token_zero_decode(self, send):
         for text, n in [('', 0), ('B', 1)]:
-            bf, elapsed = reply(text, n=n)
-            bf['bloodflow']['decode_ns'] = 0
-            ids = bf['bloodflow']['token_ids']
-            ref = deepcopy(bf)
-            del ref['bloodflow']
+            artery, elapsed = reply(text, n=n)
+            artery['artery']['decode_ns'] = 0
+            ids = artery['artery']['token_ids']
+            ref = deepcopy(artery)
+            del ref['artery']
             ref['tensorfold'] = dict(engine='native', token_ids=ids, token_sha256=quality.protocol.token_sha(ids),
                                      drafts=False, sampling='greedy', enable_thinking=False,
                                      prefill_seconds=0.5, seconds=0)
             ref['speculative'] = dict(drafted=0, accepted=0)
-            send.side_effect = [({'tokens': [321] * 20, 'count': 20}, 0), (ref, elapsed), (bf, elapsed)]
-            for label in ('reference', 'bloodflow'):
+            send.side_effect = [({'tokens': [321] * 20, 'count': 20}, 0), (ref, elapsed), (artery, elapsed)]
+            for label in ('reference', 'artery'):
                 result = quality.evaluate('http://localhost', quality.settings('test', 42),
                                           (10, 'math', MMLU[0]), label)
                 self.assertEqual(result['correct'], n == 1)
@@ -101,7 +101,7 @@ class QualityTests(unittest.TestCase):
     @patch.object(quality.protocol, 'post')
     def test_reject_truncation_and_thinking(self, send):
         send.side_effect = [reply('B', 'length', n=512), reply('B', thinking=True), reply('B', 'length')]
-        args = ('http://localhost', quality.settings('test', 42), (10, 'math', MMLU[0]), 'bloodflow')
+        args = ('http://localhost', quality.settings('test', 42), (10, 'math', MMLU[0]), 'artery')
         result = quality.evaluate(*args)
         self.assertFalse(result['correct'])
         self.assertIsNone(result['prediction'])
@@ -149,7 +149,7 @@ class QualityTests(unittest.TestCase):
     @patch.object(quality, 'evaluate')
     def test_alternating_turns_keep_per_dataset_order(self, evaluate, load):
         evaluate.side_effect = lambda url, config, item, label: dict(id=item[0], prediction='A', correct=False)
-        turns = quality.rounds('http://localhost', 'test', 42, None, 'bloodflow', batch=2)
+        turns = quality.rounds('http://localhost', 'test', 42, None, 'artery', batch=2)
         self.assertIsNone(next(turns))
         self.assertEqual(evaluate.call_count, 2)
         self.assertIn('options', evaluate.call_args_list[0].args[2][2])
@@ -166,22 +166,22 @@ class QualityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             save = quality.protocol.save
-            meta = dict(checkpoint='snapshot', model='qwen4', bloodflow_revision='a', reference_revision='b',
-                        binary_sha256={'reference': 'x', 'bloodflow': 'y'}, bloodflow_metallib_sha256='gpu',
+            meta = dict(checkpoint='snapshot', model='qwen4', artery_revision='a', reference_revision='b',
+                        binary_sha256={'reference': 'x', 'artery': 'y'}, artery_metallib_sha256='gpu',
                         checkpoint_manifest_sha256='model', reference_env={})
             save(root / 'paired.json', meta)
             reports = {}
-            for label in ('bloodflow', 'reference'):
+            for label in ('artery', 'reference'):
                 identity = dict(binary=meta['binary_sha256'][label], manifest='model', metallib='gpu', environment={})
                 send.side_effect = [reply('B') for _ in MMLU] + [reply('1200') for _ in GSM]
                 # Reuse the fake response generator. Label the simulated reference rows separately.
                 complete = quality.protocol.complete
                 def fake(url, engine, body):
-                    return dict(complete(url, 'bloodflow', body), label=engine, engine=engine)
+                    return dict(complete(url, 'artery', body), label=engine, engine=engine)
                 with patch.object(quality.protocol, 'complete', side_effect=fake):
                     reports[label] = quality.run('http://localhost', 'qwen4', 42, None, label,
                                                  receipts=root / 'receipts' / label, identity=identity)
-            comparison = quality.compare(reports['reference'], reports['bloodflow'])
+            comparison = quality.compare(reports['reference'], reports['artery'])
             save(root / 'summary.json', dict(meta, quality_comparison=comparison))
             audit.audit(root, root, True)
             output = root / 'quality.json'
@@ -202,19 +202,19 @@ class QualityTests(unittest.TestCase):
             model = root / 'snapshot'
             model.mkdir()
             (model / 'config.json').write_text('{}')
-            (root / 'bloodflow').write_bytes(b'engine')
-            library = root / 'bloodflow.metallib'
+            (root / 'artery').write_bytes(b'engine')
+            library = root / 'artery.metallib'
             library.write_bytes(b'v1')
             argv = ['run.py', '--model', str(model), '--standalone-only', '--quality-only', '--full', '--resume']
             with patch.object(run, 'RUNS', root), patch.object(run, 'serve', return_value=nullcontext()), \
-                    patch.object(run, 'BINARIES', {'bloodflow': root / 'bloodflow'}), patch('sys.argv', argv), \
+                    patch.object(run, 'BINARIES', {'artery': root / 'artery'}), patch('sys.argv', argv), \
                     redirect_stdout(io.StringIO()):
                 run.main()
                 run.main()
                 self.assertEqual(send.call_count, len(MMLU) + len(GSM))
                 path = root / 'full' / 'summary.json'
                 summary = json.loads(path.read_bytes())
-                self.assertEqual(summary['quality']['bloodflow']['gsm8k']['correct'], len(GSM))
+                self.assertEqual(summary['quality']['artery']['gsm8k']['correct'], len(GSM))
                 library.write_bytes(b'v2')
                 with self.assertRaisesRegex(ValueError, 'different checkpoint'):
                     run.main()

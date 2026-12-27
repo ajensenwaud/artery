@@ -21,7 +21,7 @@ else:
 
 
 RUNS = Path('build/standalone-runs')
-BINARIES = {'reference': 'build/bin/tensorfold-native', 'bloodflow': 'build/bin/bloodflow'}
+BINARIES = {'reference': 'build/bin/tensorfold-native', 'artery': 'build/bin/artery'}
 # Let upstream select its stock Metal paths; do not inherit local tuning flags.
 REFERENCE_ENV = {}
 HOST = '127.0.0.1'
@@ -31,7 +31,7 @@ def launch(label, mode, args, *, binary=None):
     command = [str(binary or BINARIES[label]), 'serve', str(args.model)]
     cache = not getattr(args, 'no_prompt_cache', False)
     trace = getattr(args, 'row_trace', None)
-    if label == 'bloodflow':
+    if label == 'artery':
         command += [str(args.port)] + (['mtp'] if mode == 'mtp' else [])
         if not cache:
             command.append('--no-prompt-cache')
@@ -99,10 +99,10 @@ def metadata(args):
             stat = path.stat()
             files.append([str(path.relative_to(args.model)), str(path.resolve()), stat.st_size, stat.st_mtime_ns])
     binaries = {label: hashlib.sha256(Path(BINARIES[label]).read_bytes()).hexdigest() for label in args.labels}
-    library = Path(BINARIES['bloodflow']).with_name('bloodflow.metallib')
+    library = Path(BINARIES['artery']).with_name('artery.metallib')
     result = {'machine': platform.platform(), 'checkpoint': str(args.model.resolve()),
               'checkpoint_manifest_sha256': protocol.digest(files), 'binary_sha256': binaries,
-              'bloodflow_metallib_sha256': hashlib.sha256(library.read_bytes()).hexdigest()}
+              'artery_metallib_sha256': hashlib.sha256(library.read_bytes()).hexdigest()}
     if 'reference' in args.labels:
         stamp = Path(BINARIES['reference']).with_suffix('.revision')
         revision, digest = stamp.read_text().split()
@@ -135,7 +135,7 @@ def evaluation(args, meta, label):
     if label == 'reference':
         identity['environment'] = REFERENCE_ENV
     else:
-        identity['metallib'] = meta['bloodflow_metallib_sha256']
+        identity['metallib'] = meta['artery_metallib_sha256']
     batch = 64 if args.full and len(args.labels) > 1 else 0
     turns = quality.rounds(args.base, 'qwen4', 42, None if args.full else args.limit, label,
                            receipts=args.output / 'receipts' / label, identity=identity, resume=args.resume,
@@ -172,7 +172,7 @@ def options(description, paired=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--port', type=int, default=18423)
-    parser.add_argument('--standalone-only', '--standalone', action='store_true', help='run Bloodflow alone')
+    parser.add_argument('--standalone-only', '--standalone', action='store_true', help='run Artery alone')
     parser.add_argument('--quick', action='store_true', help='speed only: 32 words, 8 output tokens, 2 repetitions')
     parser.add_argument('--mode', choices=('plain', 'mtp', 'both'), default='both', help='speed modes')
     parser.add_argument('--cache-probe', action='store_true', help='also measure prefix reuse outside cold trials')
@@ -189,7 +189,7 @@ def options(description, paired=False):
         parser.error('--model must be a local Qwen4 model directory')
     if not 1 <= args.port <= 65535:
         parser.error('invalid port')
-    args.labels = ('bloodflow',) if args.standalone_only else protocol.LABELS
+    args.labels = ('artery',) if args.standalone_only else protocol.LABELS
     args.modes = ('plain', 'mtp') if args.mode == 'both' else (args.mode,)
     args.base = f'http://{HOST}:{args.port}'
     args.output = RUNS / ('quick' if args.quick else 'speed')
@@ -229,7 +229,7 @@ def main():
             label: {name: {k: v for k, v in d.items() if k != 'items'} for name, d in r['datasets'].items()}
             for label, r in reports.items()}
         if 'reference' in reports:
-            summary['quality_comparison'] = quality.compare(reports['reference'], reports['bloodflow'])
+            summary['quality_comparison'] = quality.compare(reports['reference'], reports['artery'])
     protocol.save(path, summary)
     print('Results:', path)
 

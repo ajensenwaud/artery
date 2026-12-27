@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 // Row zero is pending. Each target pick verifies the next draft, not its own row.
 // Include the first correction (or the bonus pick after a full match) in follow.

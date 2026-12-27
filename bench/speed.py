@@ -13,11 +13,11 @@ else:
     import protocol
 
 require = protocol.require
-SCHEMA = 'bloodflow-standalone-speed-1'
+SCHEMA = 'artery-standalone-speed-1'
 
 
 def draft_source(args):
-    if args.label == 'bloodflow':
+    if args.label == 'artery':
         return 'MTP' if args.mode == 'mtp' else 'off'
     # The reference can silently fall back to copies even when it has draft counters.
     if not args.server_log:
@@ -139,7 +139,7 @@ def compare(reports):
         base = baselines[label, mode]
         if i != base:
             diff(base, i)
-        if label == 'bloodflow' and ('reference', mode) in baselines:
+        if label == 'artery' and ('reference', mode) in baselines:
             base = baselines['reference', mode]
             diff(base, i)
             results[i]['speedup_vs_reference'] = {
@@ -157,7 +157,7 @@ def main(argv=None):
     p = commands.add_parser('run')
     p.add_argument('--base', default='http://127.0.0.1:8080')
     p.add_argument('--model', required=True)
-    p.add_argument('--label', choices=protocol.LABELS, default='bloodflow')
+    p.add_argument('--label', choices=protocol.LABELS, default='artery')
     p.add_argument('--mode', choices=('plain', 'mtp'), required=True)
     p.add_argument('--server-log', type=Path, help='current reference startup log (required for reference MTP)')
     p.add_argument('--prompt-words', type=int, default=512)

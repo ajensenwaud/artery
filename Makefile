@@ -2,17 +2,17 @@ BLOOD := .tools/blood-0.0.25/blood
 MODEL ?= $(HOME)/.cache/huggingface/hub/models--TensorFold--Qwen4-35B-A3B-TFQ-Ultra-4.50bpw/snapshots/ecc9af014a43f7fe9d2774f008dae816544dfce4
 PORT ?= 8080
 MODE ?=
-BF := build/bin/bloodflow
+ARTERY := build/bin/artery
 REF := build/bin/tensorfold-native
 AIR := $(patsubst native/%.metal,build/air/%.air,$(wildcard native/*.metal))
 # TensorFold's CompileOptions.mlx(): safe arithmetic with fast FP32 functions.
 METAL_MATH := -fmetal-math-mode=safe -fmetal-math-fp32-functions=fast
-SOURCES := package.blood $(wildcard src/*.blood native/*.m) $(BLOOD) build/bin/bloodflow.metallib
+SOURCES := package.blood $(wildcard src/*.blood native/*.m) $(BLOOD) build/bin/artery.metallib
 NATIVE := BLOOD_CPU=native $(BLOOD) build --release --opt 3 --lto thin
-BASELINE ?= build/host-perf/baseline/bloodflow
+BASELINE ?= build/host-perf/baseline/artery
 
 .PHONY: all bootstrap test check integration server reference serve data bench paired profile progress
-all: $(BF)
+all: $(ARTERY)
 bootstrap: $(BLOOD)
 $(BLOOD):
 	tools/bootstrap.sh
@@ -21,26 +21,26 @@ build/air/%.air: native/%.metal Makefile
 	mkdir -p build/air
 	xcrun metal $(METAL_MATH) -c $< -o $@
 
-build/bin/bloodflow.metallib: $(AIR)
+build/bin/artery.metallib: $(AIR)
 	mkdir -p build/bin
 	xcrun metallib $^ -o $@
 
-$(BF): $(SOURCES)
+$(ARTERY): $(SOURCES)
 	$(BLOOD) build --release -o $@
 
 # Keep machine-specific artifacts separate from the portable release.
 .PHONY: native pgo host-profile host-bench
-native: build/native/bloodflow
-build/native/bloodflow: $(SOURCES) Makefile
+native: build/native/artery
+build/native/artery: $(SOURCES) Makefile
 	mkdir -p $(@D)
-	cp build/bin/bloodflow.metallib $(@D)/
+	cp build/bin/artery.metallib $(@D)/
 	$(NATIVE) -o $@
 
-pgo: build/pgo/bloodflow
-build/pgo/bloodflow: $(SOURCES) Makefile
+pgo: build/pgo/artery
+build/pgo/artery: $(SOURCES) Makefile
 	mkdir -p $(@D)/raw
 	rm -f $(@D)/raw/*.profraw
-	cp build/bin/bloodflow.metallib $(@D)/
+	cp build/bin/artery.metallib $(@D)/
 	$(NATIVE) --pgo generate=$(abspath $(@D))/raw -o $(@D)/train
 	LLVM_PROFILE_FILE="$(abspath $(@D))/raw/%p.profraw" $(@D)/train check "$(MODEL)"
 	LLVM_PROFILE_FILE="$(abspath $(@D))/raw/%p.profraw" $(@D)/train generate "$(MODEL)" \
@@ -48,30 +48,30 @@ build/pgo/bloodflow: $(SOURCES) Makefile
 	xcrun llvm-profdata merge -o $(@D)/merged.profdata $(@D)/raw/*.profraw
 	$(NATIVE) --pgo use=$(abspath $(@D))/merged.profdata -o $@
 
-host-profile: $(BF)
-	$(BF) host "$(MODEL)" "The first ten prime numbers are" 65 $(MODE)
+host-profile: $(ARTERY)
+	$(ARTERY) host "$(MODEL)" "The first ten prime numbers are" 65 $(MODE)
 
-host-bench: $(BF) native pgo
+host-bench: $(ARTERY) native pgo
 	python3 bench/host.py --model "$(MODEL)" --baseline "$(BASELINE)"
 
-server: $(BF)
-check: $(BF)
-	$(BF) check "$(MODEL)"
+server: $(ARTERY)
+check: $(ARTERY)
+	$(ARTERY) check "$(MODEL)"
 
 integration: check
 	python3 bench/integration.py --model "$(MODEL)" --sparse
 
-test: $(BF)
+test: $(ARTERY)
 	$(BLOOD) check
 	$(BLOOD) lint
 	$(BLOOD) test --release
 	python3 -m unittest discover -s bench
 
-serve: $(BF)
-	$(BF) serve "$(MODEL)" $(PORT) $(MODE)
+serve: $(ARTERY)
+	$(ARTERY) serve "$(MODEL)" $(PORT) $(MODE)
 
-profile: $(BF)
-	$(BF) profile "$(MODEL)" "The first ten prime numbers are" 17
+profile: $(ARTERY)
+	$(ARTERY) profile "$(MODEL)" "The first ten prime numbers are" 17
 
 # Isolated external comparison. Neither the engine nor its tests depend on this.
 build/.assets: tools/assets.sh
@@ -87,7 +87,7 @@ $(REF): $(REF).revision
 reference: $(REF)
 
 .PHONY: parity operator-check
-operator-check: build/bin/bloodflow.metallib reference
+operator-check: build/bin/artery.metallib reference
 	bash tools/operator-check.sh build/reference/$$(cut -d' ' -f1 $(REF).revision)
 
 parity: all operator-check
@@ -104,7 +104,7 @@ build/matched/ready: $(SOURCES) $(wildcard shared/*) tools/native.sh tools/match
 	bash tools/matched.sh $(METAL_MATH)
 	touch $@
 
-matched-bench: matched $(BF)
+matched-bench: matched $(ARTERY)
 	python3 bench/matched.py --model "$(MODEL)"
 
 data:

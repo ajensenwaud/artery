@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 priv fn stage_ids(slot: Buf, ids: [u32]) -> Buf needs { Metal } fails { GpuError } {
     let data: [u8; 128] = [0; 128]

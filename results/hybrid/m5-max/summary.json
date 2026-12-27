@@ -123,7 +123,7 @@
       }
     },
     {
-      "label": "bloodflow",
+      "label": "artery",
       "mode": "plain",
       "prompt_tokens": 529,
       "median_ttft_s": 0.9297011670000002,
@@ -163,7 +163,7 @@
       }
     },
     {
-      "label": "bloodflow",
+      "label": "artery",
       "mode": "mtp",
       "prompt_tokens": 529,
       "median_ttft_s": 0.9144588340000004,

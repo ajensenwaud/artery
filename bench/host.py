@@ -37,17 +37,17 @@ def main():
     parser.add_argument('--output', type=Path, default=Path('build/host-runs'))
     parser.add_argument('--port', type=int, default=18423)
     args = parser.parse_args()
-    args.labels = ['bloodflow']
+    args.labels = ['artery']
     args.output.mkdir(parents=True, exist_ok=True)
     path = args.output / 'host.json'
     path.unlink(missing_ok=True)
-    builds = dict(baseline=args.baseline, portable=Path(run.BINARIES['bloodflow']),
-                  native=Path('build/native/bloodflow'), pgo=Path('build/pgo/bloodflow'))
+    builds = dict(baseline=args.baseline, portable=Path(run.BINARIES['artery']),
+                  native=Path('build/native/artery'), pgo=Path('build/pgo/artery'))
     meta = run.metadata(args)
     meta['checkpoint'] = args.model.resolve().name
     meta['binary_sha256'] = {name: sha(binary) for name, binary in builds.items()}
     for binary in builds.values():
-        protocol.require(sha(binary.with_name('bloodflow.metallib')) == meta['bloodflow_metallib_sha256'],
+        protocol.require(sha(binary.with_name('artery.metallib')) == meta['artery_metallib_sha256'],
                          f'different shader library: {binary}')
     meta['workload'] = dict(model='qwen4', prompt_words=512, tokens=96, reps=3, cache_probe=True)
     meta['trials'] = []
@@ -59,8 +59,8 @@ def main():
         order = list(builds) if mode == 'plain' else list(reversed(builds))
         for name in order + order[::-1]:
             tag = f"{len(meta['trials']):02d}-{mode}-{name}"
-            with run.serve('bloodflow', mode, args, tag, binary=builds[name]) as log:
-                report = speed.run(SimpleNamespace(base=f'http://{run.HOST}:{args.port}', label='bloodflow',
+            with run.serve('artery', mode, args, tag, binary=builds[name]) as log:
+                report = speed.run(SimpleNamespace(base=f'http://{run.HOST}:{args.port}', label='artery',
                                                    mode=mode, server_log=log, **meta['workload']))
             protocol.save(args.output / f'{tag}.json', report)
             first = first or report

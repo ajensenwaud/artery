@@ -25,12 +25,12 @@ def analyse(trials, modes, labels):
         groups = {label: speed.rates([t for t in trials if t['label'] == label and t['mode'] == mode])
                   for label in labels}
         summary[mode] = {}
-        for metric in groups['bloodflow']:
+        for metric in groups['artery']:
             samples = {name: data[metric] for name, data in groups.items()}
             medians = {name: median(values) for name, values in samples.items()}
             entry = {'tps': samples, 'median_tps': medians}
             if 'reference' in medians:
-                entry['delta_percent'] = 100 * (medians['bloodflow'] / medians['reference'] - 1)
+                entry['delta_percent'] = 100 * (medians['artery'] / medians['reference'] - 1)
             summary[mode][metric] = entry
     return dict(result, summary=summary)
 

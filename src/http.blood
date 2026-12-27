@@ -1,4 +1,4 @@
-namespace bloodflow
+namespace artery
 
 // One request per connection. The engine and KV cache belong to this loop only.
 priv const HTTP_HEAD_LIMIT: u64 = 16384
@@ -171,7 +171,7 @@ priv struct TokenUsage {
 
 @derive(std.Json)
 priv struct CompletionStats {
-    engine: str = "bloodflow", sampling: str = "greedy", enable_thinking: bool = false,
+    engine: str = "artery", sampling: str = "greedy", enable_thinking: bool = false,
     mtp: bool, drafts: u64, accepted: u64, prefill_ns: u64, decode_ns: u64,
     @std.Json(omit_empty) prompt_token_ids: Option<Vec<u32>> = .None,
     @std.Json(omit_empty) token_ids: Option<Vec<u32>> = .None,
@@ -181,7 +181,7 @@ priv struct CompletionStats {
 priv struct CompletionResponse {
     id: str, object: str, created: i64, model: str = "qwen4", choices: Vec<CompletionChoice>,
     @std.Json(omit_empty) usage: Option<TokenUsage> = .None,
-    @std.Json(omit_empty) bloodflow: Option<CompletionStats> = .None,
+    @std.Json(omit_empty) artery: Option<CompletionStats> = .None,
 }
 
 priv fn event(fd: std.os.Fd, frame: CompletionResponse) needs { std.sys.Net, std.sys.Clock } fails { GpuError } {
@@ -243,18 +243,18 @@ priv fn completion_reply(chat: bool, opts: CompletionOptions, move prompt: Vec<u
     if !opts.stream {
         reply.choices[0].finish_reason = .Some(finish)
         reply.usage = .Some(usage)
-        reply.bloodflow = .Some(info)
+        reply.artery = .Some(info)
         return HttpReply { body: std.json.encode(reply) }
     }
     let body = ""
     let last = CompletionChoice { finish_reason: .Some(finish) }
     if chat { last.delta = .Some(Map.new<str, str>()) } else { last.text = .Some("") }
     reply.choices[0] = last
-    reply.bloodflow = .Some(info)
+    reply.artery = .Some(info)
     body.push("data: ${std.json.encode(reply)}\n\n")
     if opts.include_usage {
         reply.choices.clear()
-        reply.bloodflow = .None
+        reply.artery = .None
         reply.usage = .Some(usage)
         body.push("data: ${std.json.encode(reply)}\n\n")
     }
@@ -266,7 +266,7 @@ priv fn http_route(fd: std.os.Fd, mut e: Engine, t: Tokenizer, mut salt: str, pa
     needs { Metal, Regex, std.sys.Net, std.sys.Clock } fails { HttpError, std.json.Bad, GpuError, std.sys.IoError } {
     if path == "/health" { return HttpReply { body: r#"{"status":"ok"}"# } }
     if path == "/v1/models" {
-        return HttpReply { body: r#"{"object":"list","data":[{"id":"qwen4","object":"model","created":0,"owned_by":"bloodflow"}]}"# }
+        return HttpReply { body: r#"{"object":"list","data":[{"id":"qwen4","object":"model","created":0,"owned_by":"artery"}]}"# }
     }
     let reader = std.json.Cursor.new(body)
     let .Some(doc) = reader.next_doc()? else { fail HttpError { message: "Missing request body" } }

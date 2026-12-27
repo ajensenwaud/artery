@@ -1,4 +1,4 @@
-"""Compare TensorFold graph + Zig adapter and Bloodflow with identical Metal work. No HTTP or tokenizer in the clock."""
+"""Compare TensorFold graph + Zig adapter and Artery with identical Metal work. No HTTP or tokenizer in the clock."""
 import argparse
 import hashlib
 import json
@@ -17,7 +17,7 @@ else:
     import speed
 
 ROOT = Path('build/matched')
-HOSTS = ('tensorfold', 'bloodflow')
+HOSTS = ('tensorfold', 'artery')
 VARIANTS = ('original', 'pair')
 MODES = ('plain', 'mtp')
 PHASES = ('prefill', 'decode')
@@ -30,13 +30,13 @@ def sha(path):
 
 
 def identity(model):
-    meta = run.metadata(SimpleNamespace(model=model, labels=['bloodflow']))
+    meta = run.metadata(SimpleNamespace(model=model, labels=['artery']))
     meta['checkpoint'] = model.resolve().name
     meta['tensorfold_revision'] = (ROOT / 'upstream/revision').read_text().strip()
     meta['bridge_sha256'] = sha(ROOT / 'device.o')
     meta['hosts'] = {h: sha(ROOT / 'original' / h) for h in HOSTS}
-    meta['libraries'] = {v: sha(ROOT / v / 'bloodflow.metallib') for v in VARIANTS}
-    require(meta['libraries']['original'] == meta['bloodflow_metallib_sha256'], 'baseline library changed')
+    meta['libraries'] = {v: sha(ROOT / v / 'artery.metallib') for v in VARIANTS}
+    require(meta['libraries']['original'] == meta['artery_metallib_sha256'], 'baseline library changed')
     require(len(set(meta['hosts'].values())) == 2 and len(set(meta['libraries'].values())) == 2,
             'host or kernel control missing')
     for h in HOSTS:
@@ -64,7 +64,7 @@ def workload(model, quick, sparse):
         bodies['sparse'] = dict(prompt='List:\n' + ' red blue green black' * 514, max_tokens=4)
     requests = {}
     for key, body in bodies.items():
-        raw = subprocess.check_output([run.BINARIES['bloodflow'], 'tokenize', model, body['prompt']], timeout=60)
+        raw = subprocess.check_output([run.BINARIES['artery'], 'tokenize', model, body['prompt']], timeout=60)
         ids = json.loads(raw)
         protocol.token_sha(ids)
         limit = body['max_tokens']
@@ -168,7 +168,7 @@ def main():
     for mode, variant, host in schedule():
         print(len(trials), mode, variant, host, flush=True)
         raw = subprocess.check_output([ROOT / variant / host, args.model, mode], input=packet, timeout=240,
-                                      env={k: v for k, v in os.environ.items() if k != 'BF_TRACE'})
+                                      env={k: v for k, v in os.environ.items() if k != 'ARTERY_TRACE'})
         rows = [json.loads(line) for line in raw.splitlines()]
         require(len(rows) == len(requests), 'wrong response count')
         trial = dict(mode=mode, variant=variant, host=host, samples=dict(zip(requests, rows)))
@@ -178,7 +178,7 @@ def main():
     meta['output_sha256'] = verify(trials, requests)
     meta['medians'] = summarise(trials, requests)
     meta['scope'] = 'Token IDs to generated IDs. Excludes model load, tokenizer, wire decoding and response formatting.'
-    meta['control'] = 'Bloodflow Metal ABI. Pinned TensorFold Qwen4 graph with a custom Zig adapter, not its stock server.'
+    meta['control'] = 'Artery Metal ABI. Pinned TensorFold Qwen4 graph with a custom Zig adapter, not its stock server.'
     meta['pair'] = 'Two-row Q8 and BF16 dense tiles instead of four padded rows. All other AIR objects unchanged.'
     meta['build'] = {'blood': '0.0.25 release O3 thin LTO native', 'zig': '0.17.0 ReleaseSafe native',
                      'metal': '-fno-fast-math', 'chip': subprocess.check_output(

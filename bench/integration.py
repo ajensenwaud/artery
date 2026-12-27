@@ -1,4 +1,4 @@
-"""Run against both plain and drafted Bloodflow processes, never a reference engine."""
+"""Run against both plain and drafted Artery processes, never a reference engine."""
 import argparse
 import json
 from http.client import HTTPConnection
@@ -34,13 +34,20 @@ def stream(args, chat):
     chunks = [f['choices'][0] for f in frames[:-2]]
     text = ''.join(c['delta'].get('content', '') if chat else c['text'] for c in chunks)
     protocol.require(text == want, 'stream text drift')
-    protocol.require(frames[-2]['bloodflow']['token_ids'] == reply['bloodflow']['token_ids'], 'stream ID drift')
+    protocol.require(frames[-2]['artery']['token_ids'] == reply['artery']['token_ids'], 'stream ID drift')
     protocol.require(frames[-1]['usage']['completion_tokens'] == 24, 'stream usage drift')
 
 
 def exercise(args, mode):
-    with run.serve('bloodflow', mode, args, 'check-' + mode):
+    with run.serve('artery', mode, args, 'check-' + mode):
         base = args.base
+        conn = HTTPConnection('127.0.0.1', args.port, timeout=10)
+        try:
+            conn.request('GET', '/v1/models')
+            models = json.load(conn.getresponse())['data']
+            protocol.require([(m['id'], m['owned_by']) for m in models] == [('qwen4', 'artery')], 'wrong model owner')
+        finally:
+            conn.close()
         tokenizer, _ = protocol.post(base, 'tokenize', {'prompt': 'Æther 你好 <|im_end|>'})
         protocol.require(248046 not in tokenizer['tokens'], 'user text injected a delimiter')
         prompts = [
@@ -59,7 +66,8 @@ def exercise(args, mode):
                 body = dict(prompt=text, max_tokens=length, temperature=0, ignore_eos=True,
                             cache_salt=salt, return_token_ids=True, model='qwen4')
                 reply, _ = protocol.post(base, 'completions', body)
-                stats = reply['bloodflow']
+                stats = reply['artery']
+                protocol.require(stats['engine'] == 'artery', 'wrong engine identity')
                 protocol.require(stats['mtp'] == (mode == 'mtp'), 'incorrect execution mode')
                 protocol.require(len(stats['token_ids']) == length, 'unexpected length')
                 return stats, reply['usage']['prompt_tokens_details']['cached_tokens']

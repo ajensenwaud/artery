@@ -6,7 +6,7 @@
 #include <time.h>
 #include <unistd.h>
 
-// Handles are valid for one session. Input slots are reused only after bf_end.
+// Handles are valid for one session. Input slots are reused only after artery_end.
 typedef struct { uint64_t id, offset, size; } View;
 static id<MTLDevice> device;
 static id<MTLLibrary> library;
@@ -17,22 +17,22 @@ enum { MaxPipelines = 64 };
 static id<MTLComputePipelineState> pipelines[MaxPipelines];
 static NSMutableArray<id<MTLBuffer>> *storage;
 
-uint64_t bf_time(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+uint64_t artery_time(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
-#ifdef BF_MATCHED
+#ifdef ARTERY_MATCHED
 #include "../shared/meter.h"
 #else
-uint64_t bf_phase(uint32_t phase) { (void)phase; return bf_time(); }
+uint64_t artery_phase(uint32_t phase) { (void)phase; return artery_time(); }
 #endif
 
-uint8_t bf_open(void) {
+uint8_t artery_open(void) {
     @autoreleasepool {
         if (device) return 0;
         device = MTLCreateSystemDefaultDevice();
         queue = [device newCommandQueue];
         NSURL *dir = NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent;
         NSError *error = nil;
-        library = [device newLibraryWithURL:[dir URLByAppendingPathComponent:@"bloodflow.metallib"] error:&error];
+        library = [device newLibraryWithURL:[dir URLByAppendingPathComponent:@"artery.metallib"] error:&error];
         if (!library || !queue || !device.hasUnifiedMemory) {
             NSLog(@"Metal initialisation failed: %@", error);
             return 0;
@@ -42,7 +42,7 @@ uint8_t bf_open(void) {
     }
 }
 
-void bf_close(void) {
+void artery_close(void) {
     if (compute) [compute endEncoding];
     compute = nil;
     command = nil;
@@ -66,14 +66,14 @@ static id<MTLBuffer> resolve(const View *v) {
     return b;
 }
 
-uint64_t bf_alloc(uint64_t bytes) {
+uint64_t artery_alloc(uint64_t bytes) {
     @autoreleasepool {
         if (!bytes || bytes > device.maxBufferLength) return 0;
         return keep([device newBufferWithLength:bytes options:MTLResourceStorageModeShared]);
     }
 }
 
-uint64_t bf_map(const void *path, size_t n, uint64_t *length) {
+uint64_t artery_map(const void *path, size_t n, uint64_t *length) {
     @autoreleasepool {
         if (!n || memchr(path, 0, n)) return 0;
         NSString *name = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding];
@@ -96,34 +96,34 @@ uint64_t bf_map(const void *path, size_t n, uint64_t *length) {
     }
 }
 
-uint8_t bf_host_copy(const View *src, const View *dst) {
+uint8_t artery_host_copy(const View *src, const View *dst) {
     id<MTLBuffer> from = resolve(src), to = resolve(dst);
     if (!from || !to || src->size != dst->size) return 0;
-#ifdef BF_MATCHED
+#ifdef ARTERY_MATCHED
     tracePair(1, src, dst);
 #endif
     memmove((char *)to.contents + dst->offset, (const char *)from.contents + src->offset, src->size);
     return 1;
 }
 
-uint8_t bf_download(const View *v, void *data, size_t bytes) {
+uint8_t artery_download(const View *v, void *data, size_t bytes) {
     @autoreleasepool {
         id<MTLBuffer> b = resolve(v);
         if (!b || bytes > v->size) return 0;
         memcpy(data, (const char *)b.contents + v->offset, bytes);
-#ifdef BF_MATCHED
+#ifdef ARTERY_MATCHED
         traceData(2, v, data, bytes);
 #endif
         return 1;
     }
 }
 
-uint8_t bf_upload(const View *v, const void *data, size_t bytes) {
+uint8_t artery_upload(const View *v, const void *data, size_t bytes) {
     @autoreleasepool {
         id<MTLBuffer> b = resolve(v);
         if (!b || bytes > v->size) return 0;
         memcpy((char *)b.contents + v->offset, data, bytes);
-#ifdef BF_MATCHED
+#ifdef ARTERY_MATCHED
         traceData(3, v, data, bytes);
 #endif
         return 1;
@@ -134,11 +134,11 @@ static void begin(void) {
     if (!command) command = [queue commandBuffer];
 }
 
-uint8_t bf_blit(const View *src, const View *dst, uint8_t zero) {
+uint8_t artery_blit(const View *src, const View *dst, uint8_t zero) {
     @autoreleasepool {
         id<MTLBuffer> from = resolve(src), to = resolve(dst);
         if (!from || !to || src->size != dst->size) return 0;
-#ifdef BF_MATCHED
+#ifdef ARTERY_MATCHED
         tracePair(zero ? 4 : 5, src, dst);
 #endif
         begin();
@@ -152,7 +152,7 @@ uint8_t bf_blit(const View *src, const View *dst, uint8_t zero) {
     }
 }
 
-uint8_t bf_pipeline(uint32_t slot, const void *key, size_t length) {
+uint8_t artery_pipeline(uint32_t slot, const void *key, size_t length) {
     @autoreleasepool {
         if (!key || !length || slot >= MaxPipelines || pipelines[slot]) return 0;
         NSString *name = [[NSString alloc] initWithBytes:key length:length encoding:NSUTF8StringEncoding];
@@ -165,13 +165,13 @@ uint8_t bf_pipeline(uint32_t slot, const void *key, size_t length) {
     }
 }
 
-uint8_t bf_dispatch(uint32_t slot, const View *views, size_t count,
+uint8_t artery_dispatch(uint32_t slot, const View *views, size_t count,
                     const uint32_t *args, size_t nargs, uint64_t x, uint64_t y, uint64_t threads) {
     @autoreleasepool {
         if (slot >= MaxPipelines || !threads || !x || !y || count > 30 || nargs > 1024) return 0;
         id<MTLComputePipelineState> pipeline = pipelines[slot];
         if (threads > pipeline.maxTotalThreadsPerThreadgroup) return 0;
-#ifdef BF_MATCHED
+#ifdef ARTERY_MATCHED
         traceDispatch(slot, views, count, args, nargs, x, y, threads);
 #endif
         begin();
@@ -194,18 +194,18 @@ uint8_t bf_dispatch(uint32_t slot, const View *views, size_t count,
     }
 }
 
-uint8_t bf_end(uint8_t submit) {
+uint8_t artery_end(uint8_t submit) {
     @autoreleasepool {
         if (compute) { [compute endEncoding]; compute = nil; }
         BOOL ok = YES;
         if (command && submit) {
-#ifdef BF_MATCHED
-            uint64_t submitted = bf_time();
+#ifdef ARTERY_MATCHED
+            uint64_t submitted = artery_time();
 #endif
             [command commit];
             [command waitUntilCompleted];
-#ifdef BF_MATCHED
-            recordCommand(command, bf_time() - submitted);
+#ifdef ARTERY_MATCHED
+            recordCommand(command, artery_time() - submitted);
 #endif
             ok = command.status == MTLCommandBufferStatusCompleted;
             if (!ok) NSLog(@"Metal command failed: %@", command.error);

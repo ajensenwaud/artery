@@ -1,11 +1,11 @@
 Package {
-    name: "bloodflow"
+    name: "artery"
     version: "0.2.0"
     toolchain: "0.0.25"
-    entry: "bloodflow.main"
+    entry: "artery.main"
     src: "src"
     ffi: Ffi {
-        symbols: ["bf_*"]
+        symbols: ["artery_*"]
         macos: Link {
             lib_dirs: ["lib"]
             libs: ["matched"]
