@@ -1,66 +1,51 @@
-"""Balance launch order and use fresh processes. This does not run the quality suite."""
-import argparse
-import hashlib
-from pathlib import Path
+"""Balance launch order with fresh processes (ABBA) and repeat identical cold requests."""
 from statistics import median
-from types import SimpleNamespace
 
-import run
-import speed
-
-
-def rates(trials):
-    cold = [trial['samples'][f'cold{i}'] for trial in trials for i in range(trial['reps'])]
-    return {
-        'prefill': [r['prompt_tokens'] / r['prefill_s'] for r in cold],
-        'decode': [(r['tokens'] - 1) / r['decode_s'] for r in cold],
-    }
+if __package__:
+    from . import protocol, run, speed
+else:
+    import protocol
+    import run
+    import speed
 
 
-def analyse(trials):
-    speed.compare(trials)  # recheck token parity, drafts and cache counters in every run
-    result = {}
-    for mode in ('plain', 'mtp'):
-        groups = {name: rates([t for t in trials if t['label'] == name and t['mode'] == mode])
-                  for name in ('reference', 'bloodflow')}
-        result[mode] = {}
-        for metric in ('prefill', 'decode'):
+def schedule(modes, labels):
+    for mode in modes:
+        order = labels if mode == 'plain' else labels[::-1]
+        for label in order + order[::-1]:
+            yield label, mode
+
+
+def analyse(trials, modes, labels):
+    actual = [(t['label'], t['mode']) for t in trials]
+    protocol.require(actual == list(schedule(modes, labels)), 'incomplete or unbalanced trial order')
+    result = speed.compare(trials)
+    summary = {}
+    for mode in modes:
+        groups = {label: speed.rates([t for t in trials if t['label'] == label and t['mode'] == mode])
+                  for label in labels}
+        summary[mode] = {}
+        for metric in groups['bloodflow']:
             samples = {name: data[metric] for name, data in groups.items()}
-            times = {name: median(values) for name, values in samples.items()}
-            result[mode][metric] = {
-                'tps': samples, 'median_tps': times,
-                'delta_percent': 100 * (times['bloodflow'] / times['reference'] - 1),
-            }
-    return result
+            medians = {name: median(values) for name, values in samples.items()}
+            entry = {'tps': samples, 'median_tps': medians}
+            if 'reference' in medians:
+                entry['delta_percent'] = 100 * (medians['bloodflow'] / medians['reference'] - 1)
+            summary[mode][metric] = entry
+    return dict(result, summary=summary)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', required=True, type=Path)
-    parser.add_argument('--port', type=int, default=18423)
-    args = parser.parse_args()
-    run.RUNS.mkdir(parents=True, exist_ok=True)
-    binaries = {name: hashlib.sha256((Path('build/bin') / name).read_bytes()).hexdigest()
-                for name in ('tensorfold-native', 'bloodflow-server')}
+    args = run.options(__doc__, paired=True)
+    path = args.output / 'paired.json'
+    path.unlink(missing_ok=True)
+    report = run.metadata(args)
     trials = []
-    for mode in ('plain', 'mtp'):
-        order = ['reference', 'bloodflow'] if mode == 'plain' else ['bloodflow', 'reference']
-        for label in order + order[::-1]:
-            arm = label + '-' + mode
-            with run.serve(arm, args, f'paired-{len(trials)}-{arm}') as log:
-                trial = speed.run(SimpleNamespace(
-                    base=f'http://127.0.0.1:{args.port}', model='qwen4', mode=mode, label=label,
-                    server_log=log, tokens=96, prompt_words=512, reps=3,
-                ))
-            speed.validate(trial)
-            trials.append(trial)
-            print(arm, speed.summary(trial)['median_decode_tps'], 'decode tok/s', flush=True)
-    summary = analyse(trials)
-    run.save(run.RUNS / 'paired.json', {
-        'checkpoint': args.model.name, 'tuning': run.TUNING, 'binaries': binaries,
-        'token_parity': True, 'summary': summary, 'trials': trials,
-    })
-    print(summary)
+    for label, mode in schedule(args.modes, args.labels):
+        trials.append(run.trial(args, label, mode, f'paired-{len(trials)}-{label}-{mode}'))
+    report.update(analyse(trials, args.modes, args.labels), trials=trials)
+    protocol.save(path, report)
+    print('Results:', path)
 
 
 if __name__ == '__main__':

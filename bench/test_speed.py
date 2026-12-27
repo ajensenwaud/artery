@@ -2,31 +2,46 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 if __package__:
-    from . import speed
+    from . import paired, protocol, run, speed
 else:
+    import paired
+    import protocol
+    import run
     import speed
 
 
-def stream(ids, prompt_len, cached=0, mtp=False):
-    spec = {'drafted': len(ids) - 1 if mtp else 0, 'accepted': int(mtp and len(ids) > 1), 'rounds': 2}
-    events = [
-        {'object': 'tensorfold.token.chunk', 'version': 1, 'offset': 0, 'token_ids': ids[:1]},
-        {'choices': [{'text': 'decoded text is not token evidence'}]},
-        {'object': 'tensorfold.token.chunk', 'version': 1, 'offset': 1, 'token_ids': ids[1:]},
-        {'tensorfold': {'sampling': 'greedy', 'drafts': mtp, 'prefill_seconds': 0.25,
-                        'token_sha256': speed.token_sha(ids)}, 'speculative': spec},
-        {'usage': {'completion_tokens': len(ids), 'prompt_tokens': prompt_len,
-                   'prompt_tokens_details': {'cached_tokens': cached}}},
-    ]
-    if len(ids) == 1:
-        del events[2]
-    return [b'data: ' + json.dumps(e).encode() + b'\n' for e in events] + [b'data: [DONE]\n']
+def server(label, mtp, cached=0):
+    def post(base, route, body):
+        prompt = list(body['prompt'].encode())
+        if route == 'tokenize':
+            return {'tokens': prompt, 'count': len(prompt)}, 1
+        if route != 'completions':
+            raise AssertionError(route)
+        ids = list(range(body['max_tokens']))
+        drafted = len(ids) - 1 if mtp else 0
+        hit = cached if body['prompt'].startswith('0\n') and len(ids) > 1 else 0
+        response = {
+            'choices': [{'text': 'hello', 'finish_reason': 'length'}],
+            'usage': {'prompt_tokens': len(prompt), 'completion_tokens': len(ids),
+                      'prompt_tokens_details': {'cached_tokens': hit}, 'total_tokens': len(ids) + len(prompt)},
+        }
+        meta = dict(engine=label, token_ids=ids, sampling='greedy', enable_thinking=False)
+        if label == 'reference':
+            response['tensorfold'] = dict(meta, drafts=mtp, seconds=2, prefill_seconds=0.25,
+                                          token_sha256=protocol.token_sha(ids))
+            response['speculative'] = dict(drafted=drafted, accepted=0)
+        else:
+            response['bloodflow'] = dict(meta, mtp=mtp, drafts=drafted, accepted=0, prompt_token_ids=prompt,
+                                         prefill_ns=250000000, decode_ns=2000000000)
+        return response, 3
+    return post
 
 
 class SpeedTests(unittest.TestCase):
@@ -35,103 +50,124 @@ class SpeedTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
-    def benchmark(self, mode='plain', source='MTP + copies'):
-        requests, cache = [], {}
-
-        class Native:
-            def __init__(self, host, port, timeout):
-                pass
-
-            def request(self, method, path, data, headers):
-                body = json.loads(data)
-                prompt = body['prompt']
-                if path == '/v1/tokenize':
-                    data = json.dumps({'tokens': list(prompt.encode())}).encode()
-                else:
-                    requests.append(body)
-                    salt = body['cache_salt']
-                    prefix = cache.get(salt, [])
-                    cached = len(prefix) if prompt[:len(prefix)] == prefix else 0
-                    cache[salt] = prompt
-                    ids = list(range(body['max_tokens']))
-                    data = b''.join(stream(ids, len(prompt), cached, mode == 'mtp'))
-                self.response = io.BytesIO(data)
-                self.response.status = 200
-
-            def getresponse(self):
-                return self.response
-
-            def close(self):
-                self.response.close()
-
-        path = self.root / mode
+    def benchmark(self, label='bloodflow', mode='plain', source='MTP + copies', cached=6):
         log = self.root / 'server.log'
-        args = ['run', '--mode', mode, '--model', 'qwen', '--output', str(path),
-                '--tokens', '8', '--prompt-words', '10', '--reps', '2']
-        if mode == 'mtp':
+        if label == 'reference':
+            source = source if mode == 'mtp' else 'off'
             log.write_text(f'serving qwen at http://127.0.0.1:8080/v1 (sampling: greedy; drafts: {source}; context: 4096)')
-            args += ['--server-log', str(log)]
-        with patch.object(speed, 'HTTPConnection', Native), redirect_stdout(io.StringIO()):
-            speed.main(args)
-        self.requests = requests
-        return json.loads(path.read_bytes())
+        args = SimpleNamespace(base='http://127.0.0.1:8080', model='qwen', mode=mode, label=label,
+                               server_log=log, tokens=8, prompt_words=10, reps=2, cache_probe=True)
+        with patch.object(protocol, 'post', side_effect=server(label, mode == 'mtp', cached)) as post:
+            report = speed.run(args)
+        self.requests = [c.args[2] for c in post.call_args_list if c.args[1] == 'completions']
+        return report
 
-    def test_stream_boundaries_and_hash(self):
-        ids = [1, 23, 456, 0xffffffff]
-        self.assertEqual(speed.token_sha(ids), '59ce3a8d28d46b5fe396be42f190dd3dd26a64b88007ad56d7cd3609fd42bf8c')
-        lines = stream(ids, 10)
-        with patch.object(speed.time, 'perf_counter', side_effect=[2, 3, 6, 7, 8, 9]):
-            r = speed.collect(lines, list(range(10)), 4, 1)
-        self.assertEqual((r['ttft_s'], r['decode_s']), (1, 4))
-        for bad in (lines[:-1], lines[1:], [b'data: {"error":"oops"}'],
-                    [lines[0].replace(b'[1]', b'[2]'), *lines[1:]]):
-            with self.assertRaises(ValueError):
-                speed.collect(bad, list(range(10)), 4, 1)
+    def test_matching_cold_prompts_and_server_timings(self):
+        ref = self.benchmark('reference')
+        requests = self.requests
+        bf = self.benchmark(cached=0)
+        self.assertEqual(requests, self.requests)
+        self.assertTrue(all(not b['stream'] and b['return_token_ids'] and b['ignore_eos'] and b['temperature'] == 0
+                            for b in requests))
+        self.assertNotEqual(requests[1]['prompt'][0], requests[2]['prompt'][0])
+        self.assertEqual(requests[1]['prompt'][1:], requests[2]['prompt'][1:])
+        self.assertTrue(speed.compare([ref, bf])['token_parity'])
+        self.assertEqual(speed.summary(ref)['resumed_tokens'], 6)
+        self.assertEqual(speed.summary(bf)['resumed_tokens'], 0)
+        for r in (ref, bf):
+            self.assertEqual(speed.summary(r)['median_prefill_tps'], r['samples']['cold0']['prompt_tokens'] / 0.25)
+            self.assertEqual(speed.summary(r)['median_decode_tps'], 3.5)
+            self.assertEqual(speed.summary(r)['median_end_to_end_tps'], 8 / 3)
 
-    def test_cache_namespaces_and_rates(self):
-        report = self.benchmark()
-        salts = [r['cache_salt'] for r in self.requests]
-        self.assertEqual(len(set(salts)), len(salts) - 1)
-        self.assertEqual(salts[4], salts[5])
-        self.assertTrue(all(r['temperature'] == 0 and r['ignore_eos'] and
-                            r['stream_options']['tensorfold_token_stream_version'] == 1 for r in self.requests))
-        rows = report['samples']
-        self.assertEqual(rows['resume']['cached_tokens'], rows['prefix']['prompt_tokens'])
-        self.assertEqual(report['summary']['median_prefill_tps'], rows['cold0']['prompt_tokens'] / 0.25)
-        rows['cold0']['decode_s'] = rows['cold1']['decode_s'] = 2
-        self.assertEqual(speed.summary(report)['median_decode_tps'], 3.5)
-        rows['pair0'].update(first_s=1, decode_s=2)
-        rows['pair1'].update(first_s=2, decode_s=3)
-        self.assertEqual(speed.summary(report)['pair_decode_tps'], 14 / 4)
-        rows['pair1']['first_s'] = 4
-        self.assertIsNone(speed.summary(report)['pair_decode_tps'])
+    def test_drift_is_reported_not_discarded(self):
+        ref, bf = self.benchmark('reference'), self.benchmark()
+        sample = bf['samples']['cold1']
+        sample['token_ids'][1] += 1
+        sample['token_sha256'] = protocol.token_sha(sample['token_ids'])
+        sample['prompt_token_ids'][1] += 1
+        sample['prompt_sha256'] = protocol.token_sha(sample['prompt_token_ids'])
+        comparison = speed.compare([bf, ref])
+        self.assertFalse(comparison['token_parity'])
+        self.assertEqual(comparison['comparisons'][0]['changed_tokens'], ['cold1'])
+        self.assertEqual(comparison['comparisons'][0]['changed_prompts'], ['cold1'])
+        self.assertIsNone(speed.compare([bf])['token_parity'])
 
-    def test_compare_all_modes_rechecks_evidence(self):
-        plain, mtp = self.benchmark(), self.benchmark('mtp')
-        self.assertTrue(speed.compare([plain, mtp, plain, mtp])['token_parity'])
-        for key, field, value in [('cold1', 'cached_tokens', 1), ('resume', 'cached_tokens', 0),
-                                  ('resume', 'token_sha256', 'a' * 64), ('pair1', 'token_sha256', 'b' * 64),
-                                  ('cold0', 'drafted', None), ('cold0', 'drafted', 0),
-                                  ('cold0', 'cached_tokens', False), ('prefix', 'token_sha256', None)]:
+    def test_reject_unverified_samples(self):
+        mtp = self.benchmark(mode='mtp')
+        for key, field, value in [('cold1', 'cached_tokens', 1), ('resume', 'cached_tokens', 10000),
+                                  ('cold0', 'token_sha256', 'a' * 64), ('cold1', 'request_sha256', 'x'),
+                                  ('cold0', 'drafted', 0), ('cold1', 'accepted', 100),
+                                  ('cold0', 'cached_tokens', False), ('cold0', 'decode_s', 0),
+                                  ('cold0', 'prefill_s', float('nan')), ('cold0', 'completion_tokens', 7)]:
             bad = deepcopy(mtp)
             bad['samples'][key][field] = value
-            with self.subTest(key=key, field=field, value=value), self.assertRaises(ValueError):
-                speed.compare([plain, bad])
-        bad = deepcopy(mtp)
-        for key in ('cold0', 'cold1'):
-            bad['samples'][key]['accepted'] = 0
-        with self.assertRaisesRegex(ValueError, 'no verified draft work'):
-            speed.compare([plain, bad])
-        for key in ('cold0', 'cold1', 'resume'):
-            mtp['samples'][key]['token_sha256'] = 'a' * 64
-        (self.root / 'mtp').write_text(json.dumps(mtp))
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as err:
-            speed.main(['compare', str(self.root / 'plain'), str(self.root / 'mtp')])
-        self.assertNotEqual(err.exception.code, 0)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                speed.compare([mtp, bad])
+        row = mtp['samples']['cold1']
+        row['prompt_token_ids'][0] = mtp['samples']['cold0']['prompt_token_ids'][0]
+        row['prompt_sha256'] = protocol.token_sha(row['prompt_token_ids'])
+        with self.assertRaisesRegex(ValueError, 'first token repeated'):
+            speed.validate(mtp)
+        with self.assertRaisesRegex(ValueError, 'not verified'):
+            self.benchmark('reference', 'mtp', source='copies only')
 
-    def test_copied_drafts_are_not_mtp(self):
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            self.benchmark('mtp', source='copies only')
+    def test_balanced_pairing_and_standalone(self):
+        modes = ('plain', 'mtp')
+        trials = [self.benchmark(label, mode) for label, mode in paired.schedule(modes, protocol.LABELS)]
+        self.assertEqual([t['label'][0] for t in trials], list('rbbrbrrb'))
+        result = paired.analyse(trials, modes, protocol.LABELS)
+        self.assertEqual(result['summary']['mtp']['decode']['delta_percent'], 0)
+        self.assertEqual(len(result['summary']['plain']['decode']['tps']['reference']), 4)
+        with self.assertRaisesRegex(ValueError, 'unbalanced'):
+            paired.analyse(trials[:-1], modes, protocol.LABELS)
+        solo = [t for t in trials if t['label'] == 'bloodflow']
+        data = paired.analyse(solo, modes, ('bloodflow',))
+        self.assertNotIn('delta_percent', data['summary']['plain']['decode'])
+
+    def test_launch_modes_and_health(self):
+        args = SimpleNamespace(model=self.root, port=8000)
+        for mode in ('plain', 'mtp'):
+            command, env = run.launch('bloodflow', mode, args)
+            self.assertIsNone(env)
+            self.assertEqual(command, ['build/bin/bloodflow', 'serve', str(self.root), '8000'] +
+                             (['mtp'] if mode == 'mtp' else []))
+            cmd, env = run.launch('reference', mode, args)
+            self.assertEqual(cmd[:3], ['build/bin/tensorfold-native', 'serve', str(self.root)])
+            self.assertIn('--no-drafts' if mode == 'plain' else '--mtp-drafts', cmd)
+            self.assertEqual(env['TF_WO_SPLIT'], '1')
+        with patch.object(run, 'HTTPConnection') as connection:
+            conn = connection.return_value
+            conn.getresponse.return_value.status = 503
+            self.assertFalse(run.healthy(8000))
+            conn.request.assert_called_once_with('GET', '/health')
+            conn.getresponse.return_value.status = 200
+            self.assertTrue(run.healthy(8000))
+
+    def test_quick_standalone_cli_needs_no_reference_or_datasets(self):
+        (self.root / 'config.json').write_text('{}')
+        binary = self.root / 'bloodflow'
+        binary.write_bytes(b'fake')
+        (self.root / 'bloodflow.metallib').write_bytes(b'library')
+
+        @contextmanager
+        def serve(label, mode, args, name):
+            self.assertEqual(label, 'bloodflow')
+            with patch.object(protocol, 'post', side_effect=server(label, mode == 'mtp')):
+                yield self.root / name
+
+        argv = ['run.py', '--model', str(self.root), '--quick', '--standalone-only']
+        with patch.object(run, 'RUNS', self.root), patch.object(run, 'serve', serve), \
+                patch.object(run, 'BINARIES', {'bloodflow': binary}), patch('sys.argv', argv), \
+                redirect_stdout(io.StringIO()):
+            run.main()
+            paired.main()
+        for name in ('summary', 'paired'):
+            data = json.loads((self.root / 'quick' / f'{name}.json').read_bytes())
+            self.assertNotIn('reference_env', data)
+            self.assertNotIn('quality', data)
+        self.assertEqual(len(data['trials']), 4)
+        self.assertEqual(data['trials'][0]['reps'], 2)
+        self.assertEqual(data['trials'][0]['tokens'], 8)
 
 
 if __name__ == '__main__':

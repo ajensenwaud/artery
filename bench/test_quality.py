@@ -2,14 +2,16 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
 if __package__:
-    from . import quality
+    from . import quality, run
 else:
     import quality
+    import run
 
 
 MMLU = [
@@ -20,15 +22,50 @@ MMLU = [
 GSM = [{'question': 'A ' * n + 'question?', 'answer': 'Hidden work.\n#### 1,200'} for n in range(8)]
 
 
-def reply(text, finish='stop', thinking=False):
-    return io.BytesIO(json.dumps({
+def reply(text, finish='stop', thinking=False, n=1):
+    return {
         'choices': [{'message': {'content': text}, 'finish_reason': finish}],
-        'usage': {'prompt_tokens': 20, 'completion_tokens': 1},
-        'tensorfold': {'enable_thinking': thinking, 'token_ids': [ord(text[0])]},
-    }).encode())
+        'usage': {'prompt_tokens': 20, 'completion_tokens': n, 'total_tokens': 20 + n},
+        'bloodflow': {'engine': 'bloodflow', 'sampling': 'greedy', 'enable_thinking': thinking,
+                      'token_ids': [ord(text[0])] * n if n else [], 'prompt_token_ids': [123] * 20,
+                      'mtp': False, 'drafts': 0, 'accepted': 0, 'prefill_ns': 100, 'decode_ns': 100},
+    }, 0.1
 
 
 class QualityTests(unittest.TestCase):
+    @unittest.skipUnless(all((quality.DATA / f'{name}.jsonl').exists() for name in quality.SOURCES),
+                         'pinned test data not prepared')
+    def test_pinned_gold_answer_coverage(self):
+        for name, expected in [('mmlu-pro', 12032), ('gsm8k', 1319)]:
+            size, items = quality.selected(name, 42, None)
+            self.assertEqual(size, expected)
+            for item in items:
+                answer = quality.score(item, {'finish_reason': 'stop', 'response': ''})
+                self.assertIsNotNone(answer['expected'])
+
+    @patch.object(quality.protocol, 'post')
+    def test_eos_only_and_single_token_zero_decode(self, send):
+        for text, n in [('', 0), ('B', 1)]:
+            bf, elapsed = reply(text, n=n)
+            bf['bloodflow']['decode_ns'] = 0
+            ids = bf['bloodflow']['token_ids']
+            ref = deepcopy(bf)
+            del ref['bloodflow']
+            ref['tensorfold'] = dict(engine='native', token_ids=ids, token_sha256=quality.protocol.token_sha(ids),
+                                     drafts=False, sampling='greedy', enable_thinking=False,
+                                     prefill_seconds=0.5, seconds=0)
+            ref['speculative'] = dict(drafted=0, accepted=0)
+            send.side_effect = [({'tokens': [321] * 20, 'count': 20}, 0), (ref, elapsed), (bf, elapsed)]
+            for label in ('reference', 'bloodflow'):
+                result = quality.evaluate('http://localhost', quality.settings('test', 42),
+                                          (10, 'math', MMLU[0]), label)
+                self.assertEqual(result['correct'], n == 1)
+                self.assertEqual(result['token_ids'], ids)
+            tokenize, reference, standalone = send.call_args_list[-3:]
+            self.assertEqual(tokenize.args[1], 'tokenize')
+            self.assertEqual(tokenize.args[2], reference.args[2])
+            self.assertEqual(reference.args[2], standalone.args[2])
+
     def test_corrupt_cache_rejected(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(quality, 'DATA', Path(directory)):
             for name in quality.SOURCES:
@@ -60,18 +97,121 @@ class QualityTests(unittest.TestCase):
         for text in ('Answer: A\nMaybe B', 'Answer: A or B', 'A\nB', ''):
             self.assertIsNone(quality.final_answer(MMLU[0], text))
 
-    @patch.object(quality, 'urlopen')
+    @patch.object(quality.protocol, 'post')
     def test_reject_truncation_and_thinking(self, send):
-        send.side_effect = [reply('B', 'length'), reply('B', thinking=True)]
-        item = (10, 'math', MMLU[0])
-        result = quality.evaluate('http://localhost', {}, item)
+        send.side_effect = [reply('B', 'length', n=512), reply('B', thinking=True), reply('B', 'length')]
+        args = ('http://localhost', quality.settings('test', 42), (10, 'math', MMLU[0]), 'bloodflow')
+        result = quality.evaluate(*args)
         self.assertFalse(result['correct'])
         self.assertIsNone(result['prediction'])
         with self.assertRaisesRegex(ValueError, 'thinking'):
-            quality.evaluate('http://localhost', {}, item)
+            quality.evaluate(*args)
+        with self.assertRaisesRegex(ValueError, 'inconsistent completion'):
+            quality.evaluate(*args)
 
     @patch.object(quality, 'load', side_effect={'mmlu-pro': MMLU, 'gsm8k': GSM}.__getitem__)
-    @patch.object(quality, 'urlopen')
+    @patch.object(quality.protocol, 'post')
+    def test_resumable_full_splits_and_receipt_validation(self, send, load):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def evaluate(binary='abc', resume=True):
+                return quality.run('http://localhost', 'test', 42, None, receipts=root,
+                                   identity={'binary': binary}, resume=resume)
+
+            send.side_effect = [reply('B'), reply('B'), TimeoutError()]
+            with self.assertRaises(TimeoutError):
+                evaluate(resume=False)
+            self.assertEqual(len(list(root.glob('*/mmlu-pro/*.json'))), 2)
+            send.reset_mock()
+            send.side_effect = [reply('B') for _ in range(2)] + [reply('1200') for _ in GSM]
+            report = evaluate()
+            self.assertEqual(send.call_count, len(MMLU) + len(GSM) - 2)
+            quality.validate(report)
+            for dataset in report['datasets'].values():
+                self.assertEqual(dataset['scope'], 'full')
+                self.assertEqual(dataset['correct'], dataset['population'])
+            with self.assertRaisesRegex(ValueError, 'different checkpoint'):
+                evaluate('different')
+            path = next(root.glob('*/mmlu-pro/*.json'))
+            stale = json.loads(path.read_bytes())
+            stale['result']['token_ids'] = []
+            path.write_text(json.dumps(stale))
+            with self.assertRaisesRegex(ValueError, 'corrupt receipt'):
+                evaluate()
+            # Starting over never silently picks up the old session.
+            send.side_effect = [TimeoutError()]
+            with self.assertRaises(TimeoutError):
+                evaluate(resume=False)
+
+    @patch.object(quality, 'load', side_effect={'mmlu-pro': MMLU, 'gsm8k': GSM}.__getitem__)
+    @patch.object(quality, 'evaluate')
+    def test_alternating_turns_keep_per_dataset_order(self, evaluate, load):
+        evaluate.side_effect = lambda url, config, item, label: dict(id=item[0], prediction='A', correct=False)
+        turns = quality.rounds('http://localhost', 'test', 42, None, 'bloodflow', batch=2)
+        self.assertIsNone(next(turns))
+        self.assertEqual(evaluate.call_count, 2)
+        self.assertIn('options', evaluate.call_args_list[0].args[2][2])
+        self.assertNotIn('options', evaluate.call_args_list[1].args[2][2])
+        *pauses, report = turns
+        self.assertTrue(all(step is None for step in pauses))
+        for name, dataset in report['datasets'].items():
+            _, expected = quality.selected(name, 42, None)
+            self.assertEqual([x['id'] for x in dataset['items']], [q[0] for q in expected])
+
+    @patch.object(quality, 'load', side_effect={'mmlu-pro': MMLU, 'gsm8k': GSM}.__getitem__)
+    @patch.object(quality.protocol, 'post')
+    def test_standalone_full_resume_binds_metallib(self, send, load):
+        send.side_effect = [reply('B') for _ in MMLU] + [reply('1200') for _ in GSM]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'snapshot'
+            model.mkdir()
+            (model / 'config.json').write_text('{}')
+            (root / 'bloodflow').write_bytes(b'engine')
+            library = root / 'bloodflow.metallib'
+            library.write_bytes(b'v1')
+            argv = ['run.py', '--model', str(model), '--standalone-only', '--quality-only', '--full', '--resume']
+            with patch.object(run, 'RUNS', root), patch.object(run, 'serve', return_value=nullcontext()), \
+                    patch.object(run, 'BINARIES', {'bloodflow': root / 'bloodflow'}), patch('sys.argv', argv), \
+                    redirect_stdout(io.StringIO()):
+                run.main()
+                run.main()
+                self.assertEqual(send.call_count, len(MMLU) + len(GSM))
+                path = root / 'full' / 'summary.json'
+                summary = json.loads(path.read_bytes())
+                self.assertEqual(summary['quality']['bloodflow']['gsm8k']['correct'], len(GSM))
+                library.write_bytes(b'v2')
+                with self.assertRaisesRegex(ValueError, 'different checkpoint'):
+                    run.main()
+                self.assertFalse(path.exists())
+
+    @patch.object(quality, 'load', side_effect={'mmlu-pro': MMLU, 'gsm8k': GSM}.__getitem__)
+    @patch.object(quality.protocol, 'post')
+    def test_missing_duplicate_and_forged_answers_fail_closed(self, send, load):
+        send.side_effect = [reply('B'), reply('B'), reply('1200'), reply('1200')]
+        report = quality.run('http://localhost', 'test', 42, 2)
+        for change in ('missing', 'duplicate', 'score', 'empty', 'count', 'ids'):
+            bad = deepcopy(report)
+            dataset = bad['datasets']['mmlu-pro']
+            items = dataset['items']
+            if change == 'missing':
+                items.pop()
+            elif change == 'duplicate':
+                items[0] = items[1]
+            elif change == 'score':
+                dataset['correct'] = 0
+            elif change == 'empty':
+                items[0]['response'] = ''
+            elif change == 'count':
+                items[0]['completion_tokens'] = 2
+            else:
+                items[0]['token_ids'] = []
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                quality.compare(bad, bad)
+
+    @patch.object(quality, 'load', side_effect={'mmlu-pro': MMLU, 'gsm8k': GSM}.__getitem__)
+    @patch.object(quality.protocol, 'post')
     def test_cli_compares_identical_requests(self, send, load):
         def cli(*args):
             with patch('sys.argv', ['quality.py', *args]), redirect_stdout(io.StringIO()) as out:
@@ -87,12 +227,12 @@ class QualityTests(unittest.TestCase):
                 self.assertIn('gsm8k subset: 1/1', summary)
             delta = json.loads(cli('--compare', *files))
             left, right = [json.loads(Path(file).read_text()) for file in files]
-        requests = [call.args[0] for call in send.call_args_list]
-        self.assertEqual(requests[0].full_url, 'http://127.0.0.1:8010/v1/chat/completions')
-        self.assertEqual(requests[0].data, requests[2].data)
-        self.assertEqual(requests[1].data, requests[3].data)
-        self.assertNotIn(b'Hidden work', requests[1].data)
-        payload = json.loads(requests[0].data)
+        requests = [call.args[2] for call in send.call_args_list]
+        self.assertEqual(send.call_args_list[0].args[:2], ('http://127.0.0.1:8010', 'chat/completions'))
+        self.assertEqual(requests[0], requests[2])
+        self.assertEqual(requests[1], requests[3])
+        self.assertNotIn('Hidden work', json.dumps(requests[1]))
+        payload = requests[0]
         self.assertEqual(payload['temperature'], 0)
         self.assertFalse(payload['chat_template_kwargs']['enable_thinking'])
         self.assertIn('B. ', payload['messages'][0]['content'])

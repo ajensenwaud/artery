@@ -1,0 +1,122 @@
+namespace bloodflow
+
+@derive(std.Json)
+pub struct Generation {
+    pub tokens: Vec<u32>
+    pub stopped: bool
+    pub cached: u64
+    pub drafted: u64
+    pub accepted: u64
+    pub prefill_ns: u64
+    pub decode_ns: u64
+}
+
+priv fn picks(e: Engine, count: u64) -> Vec<u32> needs { Metal } fails { GpuError } {
+    let bytes = Vec.filled<u8>(count * 4, 0)
+    download(e.picks, mut bytes)?
+    let result = Vec.with_capacity<u32>(count)
+    for i in 0..count {
+        let id = std.bytes.load_u32_le(bytes, 4 * i)
+        if id >= 248320 { fail GpuError { reason: "invalid vocabulary pick: $id" } }
+        result.push(id)
+    }
+    result
+}
+
+priv fn prefill(mut e: Engine, prompt: [u32], cached: u64) needs { Metal } fails { GpuError } {
+    let pos = cached
+    while pos < prompt.len() {
+        let end = prefill_end(pos, prompt.len(), e.window, 0, [], [])
+        let finish = end == prompt.len()
+        let n = end - pos
+        forward(mut e, prompt[..pos], prompt[pos..end], if finish { 1 } else { 0 }, false)?
+        if e.mtp {
+            // Slot zero carries the previous window's last hidden row.
+            let skip = if pos == 0 { 1u64 } else { 0u64 }
+            if n > skip {
+                let hidden = slice(e.features, skip * WIDE_BYTES, (n - skip) * WIDE_BYTES)?
+                draft_pass(mut e, hidden, prompt[pos + skip..end], pos + skip - 1, false)?
+            }
+            copy_buffer(slice(e.features, n * WIDE_BYTES, WIDE_BYTES)?, slice(e.features, 0, WIDE_BYTES)?)?
+        }
+        if finish { save_prefix(mut e, prompt)? }
+        submit()?
+        pos = end
+    }
+}
+
+priv fn eos(token: u32, ignore: bool) -> bool { !ignore && (token == 248046 || token == 248044) }
+
+pub fn generate(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool) -> Generation
+    needs { Metal } fails { GpuError } {
+    generate_each(mut e, prompt, limit, ignore_eos, { _ => true })?
+}
+
+// Only verified target picks reach the consumer. A disconnected client can
+// cancel between decode steps without publishing speculative text.
+priv fn generate_each(mut e: Engine, prompt: [u32], limit: u64, ignore_eos: bool,
+    emit: u32 -> bool) -> Generation needs { Metal } fails { GpuError } {
+    if prompt.len() == 0 || limit == 0 || prompt.len() > e.capacity || limit > e.capacity - prompt.len() {
+        fail GpuError { reason: "empty input or context capacity exceeded" }
+    }
+    for id in prompt { if id >= 248320 { fail GpuError { reason: "invalid prompt token" } } }
+    errdefer { discard(); reset(mut e) }
+    let start = Metal.time()
+    let cached = restore(e, prompt)?
+    // When replay starts before the old checkpoint, later KV writes invalidate it.
+    if cached == 0 { reset(mut e) }
+    prefill(mut e, prompt, cached)?
+    let first = picks(e, 1)?[0]
+    let split = Metal.time()
+    let history = Vec.with_capacity<u32>(prompt.len() + limit)
+    for token in prompt { history.push(token) }
+    let stopped = eos(first, ignore_eos)
+    if !stopped {
+        history.push(first)
+        if !emit(first) { fail GpuError { reason: "output interrupted" } }
+    }
+    let drafted = 0u64
+    let accepted = 0u64
+    let feature_start = 0u64
+    let fresh = 1u64
+    while !stopped && history.len() < prompt.len() + limit {
+        let pos = history.len() - 1
+        let pending = history[pos]
+        let pair = e.mtp && history.len() + 2 <= prompt.len() + limit
+        let candidate = [pending, 0u32]
+        if pair {
+            let tapped = slice(e.features, feature_start * WIDE_BYTES, fresh * WIDE_BYTES)?
+            draft_pass(mut e, tapped, history[history.len() - fresh..], pos - fresh, true)?
+            submit()?
+            candidate[1] = picks(e, 1)?[0]
+            drafted += 1
+        }
+        let rows = if pair { 2u64 } else { 1u64 }
+        forward(mut e, history[..pos], candidate[..rows], rows, pair)?
+        submit()?
+        let target = picks(e, rows)?
+        let path = [0u32, 0u32]
+        let follow = [0u32, 0u32]
+        fresh = verify_chain(candidate[..rows], target, mut path[..rows], mut follow[..rows])
+        if fresh == 0 { fail GpuError { reason: "invalid verification shape" } }
+        if pair {
+            if fresh == 2 { accepted += 1 } else { rollback_pair(e)? }
+        }
+        feature_start = 1
+        for i in 0..fresh {
+            if eos(follow[i], ignore_eos) { stopped = true; break }
+            history.push(follow[i])
+            if !emit(follow[i]) { fail GpuError { reason: "output interrupted" } }
+        }
+    }
+    // A final rejected draft may have queued restoration blits.
+    submit()?
+    let end = Metal.time()
+    Generation { tokens: history.slice(prompt.len(), history.len()), stopped, cached, drafted, accepted,
+        prefill_ns: split - start, decode_ns: end - split }
+}
+
+test "only Qwen4 end-of-message and end-of-text stop generation" {
+    assert eos(248044, false) && eos(248046, false)
+    assert !eos(248045, false) && !eos(248046, true)
+}

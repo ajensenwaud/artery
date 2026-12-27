@@ -1,0 +1,101 @@
+namespace bloodflow
+
+@derive(Show)
+pub struct GpuError { pub reason: str }
+
+@repr(C) @derive(Copy)
+pub struct Buf { pub id: u64, pub offset: u64, pub size: u64 }
+
+pub extern service Metal {
+    fn open() -> u8 = "bf_open"
+    fn close() = "bf_close"
+    fn time() -> u64 = "bf_time"
+    fn alloc(size: u64) -> u64 = "bf_alloc"
+    fn map(path: [u8], mut length: u64) -> u64 = "bf_map"
+    fn stage(data: [u8]) -> u64 = "bf_stage"
+    fn download(b: Buf, mut data: [u8]) -> u8 = "bf_download"
+    fn upload(b: Buf, data: [u8]) -> u8 = "bf_upload"
+    fn blit(src: Buf, dst: Buf, zero: u8) -> u8 = "bf_blit"
+    fn dispatch(name: [u8], bufs: [Buf], args: [u32], gx: u64, gy: u64, threads: u64) -> u8 = "bf_dispatch"
+    fn end(submit: u8) -> u8 = "bf_end"
+}
+
+pub fn slice(b: Buf, offset: u64, size: u64) -> Buf fails { GpuError } {
+    if offset > b.size || size > b.size - offset || offset > std.u64.MAX - b.offset {
+        fail GpuError { reason: "buffer ${b.id}: byte range $offset + $size exceeds ${b.size}" }
+    }
+    Buf { id: b.id, offset: b.offset + offset, size: size }
+}
+
+@derive(Copy)
+pub struct Arena { pub buffer: Buf, pub used: u64 }
+
+// Bump offsets are byte counts. The serial encoder permits reuse after the last
+// consumer has been encoded, not after arbitrary host-side reads or writes.
+pub fn scratch(mut a: Arena, floats: u64) -> Buf fails { GpuError } {
+    if floats == 0 || floats > a.buffer.size / 4 || a.used > std.u64.MAX - 63 {
+        fail GpuError { reason: "invalid scratch allocation: $floats floats" }
+    }
+    let b = slice(a.buffer, (a.used + 63) / 64 * 64, floats * 4)?
+    a.used = b.offset - a.buffer.offset + b.size
+    b
+}
+
+pub fn allocate(size: u64) -> Buf needs { Metal } fails { GpuError } {
+    let id = Metal.alloc(size)
+    if id == 0 { fail GpuError { reason: "Metal allocation failed: $size bytes" } }
+    Buf { id: id, offset: 0, size: size }
+}
+
+pub fn map_file(path: str) -> Buf needs { Metal } fails { GpuError } {
+    let size = 0u64
+    let id = Metal.map(path, mut size)
+    if id == 0 { fail GpuError { reason: "failed to map checkpoint file: $path" } }
+    Buf { id: id, offset: 0, size: size }
+}
+
+// Staged input lives until submit or discard. It never aliases reusable scratch.
+pub fn stage(data: [u8]) -> Buf needs { Metal } fails { GpuError } {
+    let id = Metal.stage(data)
+    if id == 0 { fail GpuError { reason: "failed to stage ${data.len()} bytes" } }
+    Buf { id: id, offset: 0, size: data.len() }
+}
+
+pub fn upload(b: Buf, data: [u8]) needs { Metal } fails { GpuError } {
+    if Metal.upload(b, data) == 0 { fail GpuError { reason: "upload exceeds allocation" } }
+}
+
+pub fn download(b: Buf, mut data: [u8]) needs { Metal } fails { GpuError } {
+    if Metal.download(b, mut data) == 0 { fail GpuError { reason: "read exceeds allocation" } }
+}
+
+pub fn copy_buffer(src: Buf, dst: Buf) needs { Metal } fails { GpuError } {
+    if Metal.blit(src, dst, 0) == 0 { fail GpuError { reason: "invalid buffer copy" } }
+}
+
+pub fn clear_buffer(b: Buf) needs { Metal } fails { GpuError } {
+    if Metal.blit(b, b, 1) == 0 { fail GpuError { reason: "cannot clear state" } }
+}
+
+pub fn dispatch(name: str, bufs: [Buf], args: [u32], gx: u64, gy: u64, threads: u64)
+    needs { Metal } fails { GpuError } {
+    if Metal.dispatch(name, bufs, args, gx, gy, threads) == 0 {
+        fail GpuError { reason: "Metal dispatch failed: $name ($gx x $gy, $threads threads)" }
+    }
+}
+
+pub fn submit() needs { Metal } fails { GpuError } {
+    if Metal.end(1) == 0 { fail GpuError { reason: "GPU command failed" } }
+}
+
+pub fn discard() needs { Metal } { let _ = Metal.end(0) }
+
+test "subviews and scratch are byte bounded, aligned and do not wrap" {
+    let b = Buf { id: 1, offset: 256, size: 128 }
+    let a = Arena { buffer: b, used: 0 }
+    assert scratch(mut a, 1)?.offset == 256
+    assert scratch(mut a, 16)?.offset == 320
+    assert (try scratch(mut a, 1)).is_err()
+    assert (try slice(b, 127, 2)).is_err()
+    assert (try slice(b, std.u64.MAX, 2)).is_err()
+}

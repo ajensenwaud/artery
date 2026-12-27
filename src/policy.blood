@@ -2,7 +2,6 @@ namespace bloodflow
 
 // Row zero is pending. Each target pick verifies the next draft, not its own row.
 // Include the first correction (or the bonus pick after a full match) in follow.
-@export("bf_verify_chain")
 pub fn verify_chain(tokens: [u32], picks: [u32], mut path: [u32], mut follow: [u32]) -> u64 {
     let rows = tokens.len()
     // Native Qwen4 admits at most 15 drafts plus the pending row.
@@ -23,7 +22,6 @@ priv fn next_cut(filled: u64, end: u64, cuts: [u32]) -> u64 {
 }
 
 // Resume on the original prompt grid. Images cap the pass and ignore cache cuts.
-@export("bf_prefill_end")
 pub fn prefill_end(filled: u64, prompt_len: u64, window: u64, images: u32, chunks: [u32], marks: [u32]) -> u64 {
     if filled >= prompt_len || window == 0 { return 0 }
     let width = if images != 0 { std.num.min(window, 256) } else { window }

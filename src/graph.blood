@@ -1,75 +1,132 @@
 namespace bloodflow
 
-// The bytecode ABI is shared with native/forward.zig. A layer ends at a
-// residual write; only the target can fuse the next normalization into it.
-priv const PLE: u8 = 1
-priv const MIX_ATTN: u8 = 2
-priv const GDN: u8 = 3
-priv const QSA: u8 = 4
-priv const ADD_ATTN: u8 = 5
-priv const MIX_MLP: u8 = 6
-priv const EXPERTS: u8 = 7
-priv const ADD: u8 = 8
-priv const ADD_NEXT: u8 = 9
-priv const ADD_READOUT: u8 = 10
-priv const READOUT: u8 = 11
-
-// Input descriptors: bit 0 = indexed attention, bit 1 = n-gram embedding.
-// Validate the complete layout before dispatch; no partially queued layers.
-@export("bf_plan")
-pub fn bf_plan(layout: [u8], mut ops: [u8]) -> u64 {
-    let draft = layout.len() == 1
-    if !draft && layout.len() != 40 { return 0 }
-    let required: u64 = if draft { 7 } else { 242 }
-    if ops.len() < required { return 0 }
-    let n: u64 = 0
-    for i in 0..layout.len() {
-        let indexed = draft || i % 4 == 3
-        // The checkpoint's ple_layer_ids are one-based; graph slots are zero-based.
-        let ple = !draft && i == 1
-        let expected: u8 = if ple { 2 } else if indexed { 1 } else { 0 }
-        if layout[i] != expected { return 0 }
-        if ple {
-            ops[n] = PLE
-            n += 1
-        }
-        ops[n] = MIX_ATTN
-        ops[n + 1] = if indexed { QSA } else { GDN }
-        ops[n + 2] = ADD_ATTN
-        ops[n + 3] = MIX_MLP
-        ops[n + 4] = EXPERTS
-        // Never fuse the next normalization across a PLE convolution.
-        ops[n + 5] = if draft || i == 0 { ADD } else if i == 39 { ADD_READOUT } else { ADD_NEXT }
-        n += 6
+pub fn stage_ids(ids: [u32]) -> Buf needs { Metal } fails { GpuError } {
+    let data = std.bytes.Bytes.with_capacity(4 * ids.len())
+    for id in ids {
+        if id >= 248320 { fail GpuError { reason: "token $id outside Qwen4 vocabulary" } }
+        data.push_u32_le(id)
     }
-    ops[n] = READOUT
-    n + 1
+    stage(data)?
 }
 
-test "target preserves the PLE barrier and indexed attention cadence" {
-    let layout = Vec.filled<u8>(40, 0)
-    for i in 0..10 { layout[i * 4 + 3] = 1 }
-    layout[1] = 2
-    let ops = Vec.filled<u8>(242, 0)
-    assert bf_plan(layout, mut ops) == 242
-    assert ops[1] == GDN
-    assert ops[5] == ADD && ops[6] == PLE && ops[12] == ADD_NEXT
-    assert ops[20] == QSA
-    assert ops[240] == ADD_READOUT && ops[241] == READOUT
-    layout[39] = 0
-    assert bf_plan(layout, mut ops) == 0
-    layout[39] = 1
-    layout[1] = 0
-    layout[2] = 2
-    assert bf_plan(layout, mut ops) == 0
+// Profiling alone inserts fences between operator families. Regular inference
+// encodes all layers before asking the device for a token.
+priv fn mark(mut e: Engine, section: u64, start: u64) -> u64 needs { Metal } fails { GpuError } {
+    if !e.profiling { return 0 }
+    submit()?
+    let end = Metal.time()
+    e.times[section] += end - start
+    end
 }
 
-test "MTP is one indexed block, with no next-layer fusion" {
-    let ops = Vec.filled<u8>(7, 0)
-    assert bf_plan([1], mut ops) == 7
-    assert ops[1] == QSA && ops[5] == ADD && ops[6] == READOUT
-    assert bf_plan([0], mut ops) == 0
-    assert bf_plan([], mut ops) == 0
-    let short = Vec.filled<u8>(6, 0)
-    assert bf_plan([1], mut short) == 0
+priv fn block(mut e: Engine, mut a: Arena, h: Buf, pos: u64, rows: u64, layer: u64,
+              draft: bool, verify: bool, finish: bool) needs { Metal } fails { GpuError } {
+    let root = if draft { "mtp.layers.0" } else { "model.language_model.layers.$layer" }
+    let base = a.used
+    let mixed = scratch(mut a, rows * 2048)?
+    let branch = scratch(mut a, rows * 2048)?
+    let inject = scratch(mut a, rows * 4)?
+    let temp = a.used
+    let start = if e.profiling { Metal.time() } else { 0u64 }
+    hyper(e.w, mut a, "$root.attn_hyper_connection", h, mixed, inject, rows, false)?
+    start = mark(mut e, 1, start)?
+    a.used = temp
+    if draft || layer % 4 == 3 {
+        let kv = if draft { e.kv[10] } else { e.kv[layer / 4] }
+        indexed(e.w, mut a, "$root.self_attn", mixed, branch, kv, pos, rows, e.capacity)?
+        start = mark(mut e, 3, start)?
+    } else {
+        let conv = delta_view(e, layer, true, verify)?
+        let state = delta_view(e, layer, false, verify)?
+        gdn(e.w, mut a, "$root.linear_attn", mixed, branch, conv, state, rows)?
+        start = mark(mut e, 2, start)?
+    }
+    // A teacher-forced MTP prefix only needs the K/V written above. For a
+    // proposal only its last row needs to reach the MLP and readout.
+    if draft && !finish { a.used = base; return }
+    residual(h, branch, inject, rows)?
+    let count = if draft { 1u64 } else { rows }
+    let active = slice(h, (rows - count) * WIDE_BYTES, count * WIDE_BYTES)?
+    a.used = temp
+    hyper(e.w, mut a, "$root.mlp_hyper_connection", active, mixed, inject, count, false)?
+    start = mark(mut e, 1, start)?
+    a.used = temp
+    let packed = if draft { h } else { sidecar(e.w, layer)? }
+    moe(e.w, mut a, "$root.mlp", packed, mixed, branch, count, draft)?
+    residual(active, branch, inject, count)?
+    let _ = mark(mut e, 4, start)?
+    a.used = base
+}
+
+priv fn readout(mut e: Engine, mut a: Arena, h: Buf, rows: u64, draft: bool) needs { Metal } fails { GpuError } {
+    let start = if e.profiling { Metal.time() } else { 0u64 }
+    let stem = if draft { "mtp.hyper_connection_mixer" } else { "model.language_model.hyper_connection_mixer" }
+    let mixed = scratch(mut a, rows * 2048)?
+    // The final mixer does not inject a branch back into the streams.
+    hyper(e.w, mut a, stem, h, mixed, mixed, rows, true)?
+    argmax(e.w, mut a, mixed, e.picks, rows)?
+    let _ = mark(mut e, 5, start)?
+}
+
+// All rows update state. Only the requested suffix pays for a vocabulary projection.
+pub fn forward(mut e: Engine, history: [u32], ids: [u32], outputs: u64, verify: bool)
+    needs { Metal } fails { GpuError } {
+    let rows = ids.len()
+    if rows == 0 || rows > WINDOW || outputs > rows || (verify && (!e.mtp || rows != 2)) {
+        fail GpuError { reason: "invalid target batch" }
+    }
+    let a = Arena { buffer: e.workspace, used: 0 }
+    let h = slice(e.features, WIDE_BYTES, rows * WIDE_BYTES)?
+    let start = if e.profiling { Metal.time() } else { 0u64 }
+    embed(e.w, stage_ids(ids)?, h, rows)?
+    let _ = mark(mut e, 0, start)?
+    for layer in 0..40 {
+        // The checkpoint numbers PLE layers from one, unlike its tensor keys.
+        if layer == 1 {
+            start = if e.profiling { Metal.time() } else { 0u64 }
+            let tail = ple_tail(e, false)?
+            if verify {
+                ple(e.w, mut a, slice(h, 0, WIDE_BYTES)?, tail, history, ids[..1])?
+                copy_buffer(tail, ple_tail(e, true)?)?
+                let prior = Vec.with_capacity<u32>(history.len() + 1)
+                for t in history { prior.push(t) }
+                prior.push(ids[0])
+                ple(e.w, mut a, slice(h, WIDE_BYTES, WIDE_BYTES)?, tail, prior, ids[1..])?
+            } else {
+                ple(e.w, mut a, h, tail, history, ids)?
+            }
+            a.used = 0
+            let _ = mark(mut e, 6, start)?
+        }
+        block(mut e, mut a, h, history.len(), rows, layer, false, verify, true)?
+    }
+    if outputs > 0 {
+        let last = slice(h, (rows - outputs) * WIDE_BYTES, outputs * WIDE_BYTES)?
+        readout(mut e, mut a, last, outputs, false)?
+    }
+}
+
+// MTP position i consumes target hidden state i and the token at i+1.
+// Its KV is separate. Proposals never advance any target state.
+pub fn draft_pass(mut e: Engine, features: Buf, ids: [u32], pos: u64, finish: bool)
+    needs { Metal } fails { GpuError } {
+    let rows = ids.len()
+    if rows == 0 || rows > WINDOW || !e.mtp { fail GpuError { reason: "invalid MTP batch" } }
+    let a = Arena { buffer: e.workspace, used: 0 }
+    let h = scratch(mut a, rows * 8192)?
+    let keep = a.used
+    let raw = scratch(mut a, rows * 2048)?
+    let unit = scratch(mut a, rows * 2048)?
+    let emb = scratch(mut a, rows * 2048)?
+    let norm = scratch(mut a, rows * 8192)?
+    embed(e.w, stage_ids(ids)?, h, rows)?
+    dispatch("draft_compact", [h, raw], [], 2, rows, 256)?
+    dense_norm(raw, tensor(e.w, "mtp.pre_fc_norm_embedding.weight")?, unit, 1, rows)?
+    project(e.w, "mtp.fc_embedding", unit, emb, rows, 2048, 2048)?
+    dense_norm(features, tensor(e.w, "mtp.pre_fc_norm_hidden.weight")?, norm, 4, rows)?
+    project(e.w, "mtp.fc_hidden", norm, h, rows * 4, 2048, 2048)?
+    dispatch("draft_add", [h, emb], [], 8, rows, 256)?
+    a.used = keep
+    block(mut e, mut a, h, pos, rows, 0, true, false, finish)?
+    if finish { readout(mut e, mut a, slice(h, (rows - 1) * WIDE_BYTES, WIDE_BYTES)?, 1, true)? }
 }

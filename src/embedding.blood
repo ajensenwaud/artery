@@ -16,8 +16,7 @@ priv fn round_bf16(x: f32) -> u16 {
     upper.to_u16()
 }
 
-// The native loader lends the selected row and its two BF16 parameter spans.
-@export("bf_embed8")
+// Independent scalar check of the production Metal embedding kernel.
 pub fn bf_embed8(codes: [u8], scales: [u8], biases: [u8], mut dst: [u16]) -> u8 {
     if codes.len() != 2048 || dst.len() != 2048 || scales.len() != 64 || biases.len() != 64 { return 0 }
     for group in 0..32 {

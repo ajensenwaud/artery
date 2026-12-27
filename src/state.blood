@@ -1,45 +1,108 @@
 namespace bloodflow
 
-// A snapshot stores only accepted KV positions. Pool blocks are indivisible:
-// restoring a partially written block would leak the rejected suffix.
-@export("bf_prefix")
-pub fn prefix_sizes(pos: u64, capacity: u64, mut sizes: [u64]) -> u8 {
-    if capacity == 0 || capacity > 1048576 || pos > capacity || sizes.len() != 3 { return 0 }
-    sizes[0] = pos * 2 * 256 * 2 // each of K and V: two BF16 heads
-    sizes[1] = pos * 128 * 2
-    sizes[2] = (pos / 4) * 128 * 2
-    1
+pub const WIDE_BYTES: u64 = 8192 * 4
+pub const WINDOW: u64 = 32
+priv const CONV_BYTES: u64 = 3 * WIDE_BYTES
+priv const DELTA_BYTES: u64 = 32 * 128 * 128 * 4
+priv const TAIL_BYTES: u64 = 9 * WIDE_BYTES
+priv const BLOCK_BYTES: u64 = CONV_BYTES + DELTA_BYTES
+priv const FRAME_BYTES: u64 = 30 * BLOCK_BYTES + TAIL_BYTES
+
+// KV entries are causal: an uncommitted suffix can simply be overwritten.
+// Recurrences are not. Each live convolution and delta image has a neighbour
+// holding its first verified row. Prompt checkpoints also retain the MTP tap.
+pub struct Engine {
+    pub w: Weights
+    pub capacity: u64
+    pub mtp: bool
+    pub workspace: Buf
+    pub recurrent: Buf
+    pub kv: Vec<Buf>
+    pub features: Buf
+    pub picks: Buf
+    pub checkpoint: Buf
+    pub saved: Vec<u32>
+    pub window: u64
+    pub profiling: bool
+    pub times: Vec<u64>
 }
 
-// Frame zero is live; one is the pre-forward base. Verification keeps a
-// frame per candidate, whereas wide prefill saves only its final state.
-@export("bf_keep_frame")
-pub fn keep_frame(rows: u64, keep: u64, window: u64, last_only: u32) -> u64 {
-    if rows == 0 || keep > rows || window == 0 || window > 128 { return 0 }
-    if last_only == 0 && rows > window { return 0 }
-    if keep == 0 { return 1 }
-    if last_only != 0 { return if keep == rows { 2 } else { 0 } }
-    keep + 1
-}
-
-test "prefix includes only complete pooled blocks" {
-    let sizes: [u64; 3] = [0, 0, 0]
-    assert prefix_sizes(3, 5, mut sizes) == 1
-    assert sizes[0] == 3072 && sizes[1] == 768 && sizes[2] == 0
-    assert prefix_sizes(5, 5, mut sizes) == 1
-    assert sizes[2] == 256
-    assert prefix_sizes(6, 5, mut sizes) == 0
-    assert prefix_sizes(0, 5, mut sizes) == 1
-    assert sizes[0] == 0 && sizes[1] == 0 && sizes[2] == 0
-}
-
-test "acceptance follows the candidate frame or rolls back to base" {
-    for n in 1..17 {
-        for k in 0..=n { assert keep_frame(n, k, 16, 0) == k + 1 }
-        assert keep_frame(n, n + 1, 16, 0) == 0
+pub fn new_engine(move w: Weights, capacity: u64, mtp: bool) -> Engine needs { Metal } fails { GpuError } {
+    if capacity < 2 || capacity > 8192 { fail GpuError { reason: "context must be in 2..8192" } }
+    let kv = Vec.new<Buf>()
+    let count: u64 = if mtp { 11 } else { 10 }
+    for _ in 0..count { kv.push(allocate(indexed_floats(capacity) * 4)?) }
+    let frames = if mtp { 2u64 } else { 1u64 }
+    let size = FRAME_BYTES * frames
+    Engine {
+        w: move w, capacity, mtp, kv, workspace: allocate(64 * 1024 * 1024)?,
+        recurrent: allocate(size)?, checkpoint: allocate(size + WIDE_BYTES + 4)?,
+        features: allocate((WINDOW + 1) * WIDE_BYTES)?, picks: allocate(WINDOW * 4)?,
+        saved: [], window: WINDOW, profiling: false, times: Vec.filled<u64>(7, 0),
     }
-    assert keep_frame(128, 0, 16, 1) == 1
-    assert keep_frame(128, 127, 16, 1) == 0
-    assert keep_frame(128, 128, 16, 1) == 2
-    assert keep_frame(128, 128, 16, 0) == 0
+}
+
+pub fn reset(mut e: Engine) { e.saved.clear() }
+
+priv fn delta_view(e: Engine, layer: u64, conv: bool, verify: bool) -> Buf fails { GpuError } {
+    let index = layer - layer / 4
+    let at = index * BLOCK_BYTES + (if conv { 0 } else { CONV_BYTES })
+    let n = if conv { CONV_BYTES } else { DELTA_BYTES }
+    slice(e.recurrent, at * (if e.mtp { 2 } else { 1 }), n * (if verify { 2 } else { 1 }))?
+}
+
+pub fn ple_tail(e: Engine, backup: bool) -> Buf fails { GpuError } {
+    let at = 30 * BLOCK_BYTES * (if e.mtp { 2 } else { 1 })
+    slice(e.recurrent, at + (if backup { TAIL_BYTES } else { 0 }), TAIL_BYTES)?
+}
+
+pub fn rollback_pair(e: Engine) needs { Metal } fails { GpuError } {
+    if !e.mtp { fail GpuError { reason: "rollback requires MTP state" } }
+    for i in 0..40 {
+        if i % 4 == 3 { continue }
+        for conv in [true, false] {
+            let pair = delta_view(e, i, conv, true)?
+            let half = pair.size / 2
+            copy_buffer(slice(pair, half, half)?, slice(pair, 0, half)?)?
+        }
+    }
+    copy_buffer(ple_tail(e, true)?, ple_tail(e, false)?)?
+}
+
+priv fn matches_prefix(saved: [u32], prompt: [u32]) -> bool {
+    if saved.len() == 0 || saved.len() > prompt.len() { return false }
+    for i in 0..saved.len() { if saved[i] != prompt[i] { return false } }
+    true
+}
+
+pub fn restore(e: Engine, prompt: [u32]) -> u64 needs { Metal } fails { GpuError } {
+    if !matches_prefix(e.saved, prompt) {
+        clear_buffer(e.recurrent)?
+        return 0
+    }
+    let n = e.recurrent.size
+    copy_buffer(slice(e.checkpoint, 0, n)?, e.recurrent)?
+    if e.mtp { copy_buffer(slice(e.checkpoint, n, WIDE_BYTES)?, slice(e.features, 0, WIDE_BYTES)?)? }
+    if e.saved.len() == prompt.len() {
+        copy_buffer(slice(e.checkpoint, n + WIDE_BYTES, 4)?, slice(e.picks, 0, 4)?)?
+        submit()?
+    }
+    e.saved.len()
+}
+
+pub fn save_prefix(mut e: Engine, prompt: [u32]) needs { Metal } fails { GpuError } {
+    let n = e.recurrent.size
+    copy_buffer(e.recurrent, slice(e.checkpoint, 0, n)?)?
+    if e.mtp { copy_buffer(slice(e.features, 0, WIDE_BYTES)?, slice(e.checkpoint, n, WIDE_BYTES)?)? }
+    copy_buffer(slice(e.picks, 0, 4)?, slice(e.checkpoint, n + WIDE_BYTES, 4)?)?
+    e.saved.clear()
+    for token in prompt { e.saved.push(token) }
+}
+
+test "prefix reuse requires a complete match of the saved token sequence" {
+    assert matches_prefix([2,3], [2,3,4])
+    assert matches_prefix([2,3], [2,3])
+    assert !matches_prefix([2,3], [2,4,3])
+    assert !matches_prefix([2,3], [2])
+    assert !matches_prefix([], [2])
 }

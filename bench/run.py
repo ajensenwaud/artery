@@ -1,59 +1,72 @@
-"""Run from the repository root. Keep GPU profiling out of the timed trials."""
+"""Benchmark fresh local servers. --quick runs two short cold trials per engine and mode."""
 import argparse
 import hashlib
-import json
 import os
-from contextlib import contextmanager
-from pathlib import Path
 import platform
+import shlex
+import socket
 import subprocess
-import sys
 import time
-from urllib.request import Request, urlopen
+from contextlib import contextmanager
+from http.client import HTTPConnection, HTTPException
+from pathlib import Path
+from types import SimpleNamespace
 
-import quality
-import speed
-
-RUNS = Path('build/runs')
-ARMS = ['oracle', 'layer', 'profile', 'untuned', 'reference-plain', 'bloodflow-plain',
-        'bloodflow-mtp', 'reference-mtp']
-TUNING = ['TF_WO_SPLIT', 'TF_QWEN4_EXPERT_BLOCKS', 'TF_QWEN4_WIDE_PROMPT']
-
-
-def save(path, data):
-    path.write_text(json.dumps(data, indent=2, allow_nan=False) + '\n')
+if __package__:
+    from . import protocol, quality, speed
+else:
+    import protocol
+    import quality
+    import speed
 
 
-def load(name):
-    return json.loads((RUNS / (name + '.json')).read_bytes())
+RUNS = Path('build/standalone-runs')
+BINARIES = {'reference': 'build/bin/tensorfold-native', 'bloodflow': 'build/bin/bloodflow'}
+REFERENCE_ENV = dict.fromkeys(('TF_WO_SPLIT', 'TF_QWEN4_EXPERT_BLOCKS', 'TF_QWEN4_WIDE_PROMPT'), '1')
+HOST = '127.0.0.1'
+
+
+def launch(label, mode, args):
+    command = [BINARIES[label], 'serve', str(args.model)]
+    if label == 'bloodflow':
+        return command + [str(args.port)] + (['mtp'] if mode == 'mtp' else []), None
+    command += ['--name', 'qwen4', '--host', HOST, '--port', str(args.port), '--context', '8192',
+                '--parallel', '2', '--prompt-cache-gib', '2']
+    command += ['--mtp-drafts', '4'] if mode == 'mtp' else ['--no-drafts']
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('TF_', 'TENSORFOLD_'))}
+    return command, dict(env, **REFERENCE_ENV)
+
+
+def healthy(port):
+    conn = HTTPConnection(HOST, port, timeout=2)
+    try:
+        conn.request('GET', '/health')
+        return conn.getresponse().status == 200
+    except (OSError, HTTPException):
+        return False
+    finally:
+        conn.close()
 
 
 @contextmanager
-def serve(arm, args, log_name=None):
-    exe = 'tensorfold-native' if arm.startswith('reference') else 'bloodflow-server'
-    command = ['build/bin/' + exe, 'serve', str(args.model), '--name', 'qwen4', '--host', '127.0.0.1',
-               '--port', str(args.port), '--context', '8192', '--parallel', '2', '--prompt-cache-gib', '2']
-    command += ['--mtp-drafts', '4'] if arm.endswith('-mtp') else ['--no-drafts']
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('TF_', 'BF_', 'TENSORFOLD_'))}
-    if arm != 'untuned':
-        env.update(dict.fromkeys(TUNING, '1'))
-    if arm in ('oracle', 'layer'):
-        env['BF_TRACE_LAYER'] = '1'
-    if arm == 'oracle':
-        env['BF_ORACLE'] = '1'
-    if arm == 'profile':
-        env['TF_QWEN4_PROFILE'] = '8'
-    path = RUNS / ((log_name or arm) + '.log')
-    print('Starting', arm, flush=True)
+def serve(label, mode, args, name):
+    command, env = launch(label, mode, args)
+    path = args.output / f'{name}.log'
+    with socket.socket() as probe:
+        if probe.connect_ex((HOST, args.port)) == 0:
+            raise RuntimeError(f'port {args.port} is already occupied')
+    prefix = ' '.join(f'{k}={v}' for k, v in REFERENCE_ENV.items()) + ' ' if env else ''
+    print(prefix + shlex.join(command), flush=True)
     with path.open('w') as log:
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env)
         try:
             deadline = time.monotonic() + 180
-            while 'serving qwen4 at http://' not in path.read_text(errors='replace'):
-                if process.poll() is not None or time.monotonic() >= deadline:
-                    raise RuntimeError(path.read_text(errors='replace')[-1500:])
+            while process.poll() is None and time.monotonic() < deadline:
+                if healthy(args.port):
+                    yield path
+                    return
                 time.sleep(0.2)
-            yield path
+            raise RuntimeError(f'startup failed: {path}\n' + path.read_text(errors='replace')[-1500:])
         finally:
             process.terminate()
             try:
@@ -63,86 +76,143 @@ def serve(arm, args, log_name=None):
                 process.wait()
 
 
-def diagnostic(arm, url, log):
-    body = dict(model='qwen4', prompt='The first ten prime numbers are', temperature=0,
-                max_tokens=17, ignore_eos=True, return_token_ids=True)
-    req = Request(url + '/v1/completions', json.dumps(body).encode(), {'Content-Type': 'application/json'})
-    with urlopen(req, timeout=180) as reply:
-        result = json.load(reply)
-    prefix = 'qwen4 profile:' if arm == 'profile' else 'bf-layer0 '
-    lines = [s.split(prefix)[1].strip() for s in log.read_text().splitlines() if prefix in s]
-    if not lines or (arm != 'profile' and len(lines) != 17):
-        raise RuntimeError(f'incomplete {arm} trace: {lines}')
-    data = {'trace': lines, 'tokens': result['tensorfold']['token_ids']}
-    save(RUNS / (arm + '.json'), data)
-    print(arm, lines[-1], flush=True)
+def metadata(args):
+    # A checkpoint snapshot can be shared by both engines. Don't read all its weights into RAM.
+    files = []
+    for path in sorted(args.model.rglob('*')):
+        if path.is_file():
+            stat = path.stat()
+            files.append([str(path.relative_to(args.model)), str(path.resolve()), stat.st_size, stat.st_mtime_ns])
+    binaries = {label: hashlib.sha256(Path(BINARIES[label]).read_bytes()).hexdigest() for label in args.labels}
+    library = Path(BINARIES['bloodflow']).with_name('bloodflow.metallib')
+    result = {'machine': platform.platform(), 'checkpoint': str(args.model.resolve()),
+              'checkpoint_manifest_sha256': protocol.digest(files), 'binary_sha256': binaries,
+              'bloodflow_metallib_sha256': hashlib.sha256(library.read_bytes()).hexdigest()}
+    if 'reference' in args.labels:
+        result['reference_env'] = REFERENCE_ENV
+    return result
 
 
-def measure(arm, args):
-    url = f'http://127.0.0.1:{args.port}'
-    with serve(arm, args) as log:
-        if arm in ('oracle', 'layer', 'profile'):
-            return diagnostic(arm, url, log)
-        label, _, mode = arm.partition('-')
-        subprocess.run([sys.executable, 'bench/speed.py', 'run', '--base', url, '--model', 'qwen4',
-                        '--mode', mode or 'plain', '--server-log', str(log), '--label', label,
-                        '--tokens', '96', '--prompt-words', '512', '--reps', '3',
-                        '--output', str(RUNS / (arm + '.json'))], check=True)
-        if mode == 'plain':
-            data = quality.run(url, 'qwen4', 42, None if args.full else 28)
-            save(RUNS / (label + '-quality.json'), data)
-            for name, d in data['datasets'].items():
-                print(f"{label} {name}: {d['correct']}/{d['evaluated']}", flush=True)
+def trial(args, label, mode, name):
+    with serve(label, mode, args, name) as log:
+        report = speed.run(SimpleNamespace(
+            base=args.base, model='qwen4', mode=mode, label=label, server_log=log,
+            tokens=8 if args.quick else 96, prompt_words=32 if args.quick else 512,
+            reps=2 if args.quick else 3, cache_probe=args.cache_probe,
+        ))
+    protocol.save(args.output / f'{name}.json', report)
+    metrics = speed.summary(report)
+    print(f"{name}: prefill {metrics['median_prefill_tps']:.2f}, decode {metrics['median_decode_tps']:.2f} tokens/s",
+          flush=True)
+    return report
 
 
-def compare(args):
-    layer = load('layer')
-    profile = load('profile')
-    if layer != load('oracle') or layer['tokens'] != profile['tokens']:
-        raise ValueError('first-layer or greedy token drift')
-    left, right = load('reference-quality'), load('bloodflow-quality')
-    scores = quality.compare(left, right)
-    if any(v['changed_tokens'] or v['changed_predictions'] for v in scores.values()):
-        raise ValueError('quality output drift')
-    arms = ['reference-plain', 'bloodflow-plain', 'reference-mtp', 'bloodflow-mtp', 'untuned']
-    trials = [load(arm) for arm in arms]
-    measurements = speed.compare(trials)
-    for arm, trial in zip(arms, trials):
-        name = trial['label'] + '-' + trial['mode']
-        if name != ('untuned-plain' if arm == 'untuned' else arm):
-            raise ValueError(f'unexpected receipt: {name} for {arm}')
-    for name, score in scores.items():
-        score['invalid'] = left['datasets'][name]['invalid']
-        score['request_and_token_sha256'] = hashlib.sha256(json.dumps([
-            [i['request_sha256'], i['token_ids']] for i in left['datasets'][name]['items']
-        ]).encode()).hexdigest()
-    summary = {'machine': subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip(),
-               'macos': platform.mac_ver()[0], 'checkpoint': args.model.name,
-               'tensorfold': 'ae383da624835d750abc82bdc3c37031de1b83e8', 'blood': '0.0.25',
-               'zig': '0.17.0', 'tuning_except_untuned': TUNING, 'context': 8192, 'parallel': 2,
-               'cold_repetitions': trials[0]['reps'], 'output_tokens': trials[0]['tokens'],
-               'layer0_matches': len(layer['trace']), 'layer0_traces': layer['trace'],
-               'quality_protocol': left['protocol'], 'quality_settings': left['settings'], 'quality': scores,
-               'profile': profile['trace'], **measurements}
-    save(RUNS / 'summary.json', summary)
-    print('Matched first-layer hashes and greedy outputs. Results:', RUNS / 'summary.json')
+def evaluation(args, meta, label):
+    name = f'{label}-quality'
+    path = args.output / f'{name}.json'
+    path.unlink(missing_ok=True)
+    identity = {'checkpoint': meta['checkpoint'], 'manifest': meta['checkpoint_manifest_sha256'],
+                'binary': meta['binary_sha256'][label]}
+    if label == 'reference':
+        identity['environment'] = REFERENCE_ENV
+    else:
+        identity['metallib'] = meta['bloodflow_metallib_sha256']
+    batch = 64 if args.full and len(args.labels) > 1 else 0
+    turns = quality.rounds(args.base, 'qwen4', 42, None if args.full else args.limit, label,
+                           receipts=args.output / 'receipts' / label, identity=identity, resume=args.resume,
+                           batch=batch)
+    while True:
+        if any(meta[key] != value for key, value in metadata(args).items()):
+            raise ValueError('checkpoint or build changed during evaluation')
+        with serve(label, 'plain', args, name):
+            report = next(turns)
+        if report is not None:
+            break
+        yield None
+    protocol.save(path, report)
+    for dataset, d in report['datasets'].items():
+        print(f"{label} {dataset} {d['scope']}: {d['correct']}/{d['evaluated']} ({d['invalid']} invalid)", flush=True)
+    yield report
+
+
+def evaluate_all(args, summary):
+    # Keep only one checkpoint resident. A long run leaves recoverable receipts
+    # for both engines, even if interrupted well before the first split finishes.
+    sessions = {key: evaluation(args, summary, key) for key in reversed(args.labels)}
+    reports = {}
+    while sessions:
+        for label in list(sessions):
+            report = next(sessions[label])
+            if report is not None:
+                reports[label] = report
+                del sessions[label]
+    return reports
+
+
+def options(description, paired=False):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument('--model', type=Path, required=True)
+    parser.add_argument('--port', type=int, default=18423)
+    parser.add_argument('--standalone-only', '--standalone', action='store_true', help='run Bloodflow alone')
+    parser.add_argument('--quick', action='store_true', help='speed only: 32 words, 8 output tokens, 2 repetitions')
+    parser.add_argument('--mode', choices=('plain', 'mtp', 'both'), default='both', help='speed modes')
+    parser.add_argument('--cache-probe', action='store_true', help='also measure prefix reuse outside cold trials')
+    if not paired:
+        scope = parser.add_mutually_exclusive_group()
+        scope.add_argument('--speed-only', action='store_true')
+        scope.add_argument('--quality-only', action='store_true', help='plain greedy chat only')
+        size = parser.add_mutually_exclusive_group()
+        size.add_argument('--full', action='store_true', help='use both complete test splits')
+        size.add_argument('--limit', type=int, help='questions per dataset (default 28)')
+        parser.add_argument('--resume', action='store_true', help='reuse validated question receipts for this build')
+    args = parser.parse_args()
+    if not (args.model / 'config.json').is_file():
+        parser.error('--model must be a local Qwen4 model directory')
+    if not 1 <= args.port <= 65535:
+        parser.error('invalid port')
+    args.labels = ('bloodflow',) if args.standalone_only else protocol.LABELS
+    args.modes = ('plain', 'mtp') if args.mode == 'both' else (args.mode,)
+    args.base = f'http://{HOST}:{args.port}'
+    args.output = RUNS / ('quick' if args.quick else 'speed')
+    if not paired:
+        if args.quick and args.quality_only:
+            parser.error('--quick is speed only')
+        args.speed_only |= args.quick
+        if args.speed_only and (args.full or args.limit is not None or args.resume):
+            parser.error('quality options are incompatible with speed-only trials')
+        if args.limit is None:
+            args.limit = 28
+        if not 1 <= args.limit <= 1319:
+            parser.error('--limit must be 1 to 1319')
+        if not args.speed_only:
+            args.output = RUNS / ('full' if args.full else f'sample-{args.limit}')
+    args.output.mkdir(parents=True, exist_ok=True)
+    return args
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', type=Path, required=True)
-    parser.add_argument('--port', type=int, default=18423)
-    parser.add_argument('--full', action='store_true', help='use full quality splits instead of 28 items per test')
-    parser.add_argument('--arms', nargs='+', choices=ARMS + ['compare'], default=ARMS + ['compare'])
-    args = parser.parse_args()
-    if not (args.model / 'config.json').is_file():
-        parser.error('--model must be a local Qwen4 TFQ Ultra snapshot')
-    RUNS.mkdir(parents=True, exist_ok=True)
-    for arm in args.arms:
-        if arm == 'compare':
-            compare(args)
-        else:
-            measure(arm, args)
+    args = options(__doc__)
+    path = args.output / 'summary.json'
+    path.unlink(missing_ok=True)
+    summary = metadata(args)
+    if not args.quality_only:
+        trials = []
+        for mode in args.modes:
+            order = args.labels if mode == 'plain' else args.labels[::-1]
+            for label in order:
+                trials.append(trial(args, label, mode, f'{label}-{mode}'))
+        summary['speed'] = speed.compare(trials)
+    if not args.speed_only:
+        reports = evaluate_all(args, summary)
+        summary['quality_protocol'] = quality.PROTOCOL
+        summary['quality_settings'] = quality.settings('qwen4', 42)
+        summary['quality'] = {
+            label: {name: {k: v for k, v in d.items() if k != 'items'} for name, d in r['datasets'].items()}
+            for label, r in reports.items()}
+        if 'reference' in reports:
+            summary['quality_comparison'] = quality.compare(reports['reference'], reports['bloodflow'])
+    protocol.save(path, summary)
+    print('Results:', path)
 
 
 if __name__ == '__main__':

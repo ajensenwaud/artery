@@ -1,0 +1,242 @@
+namespace bloodflow
+
+pub extern service Regex {
+    fn split(pattern: [u8], text: [u8], mut lengths: [u64]) -> u64 = "bf_regex_split"
+}
+
+@derive(std.Json)
+pub struct Message { pub role: str, pub content: str }
+
+@derive(std.Json)
+priv struct AddedToken { content: str }
+
+@derive(std.Json)
+priv struct TokenConfig {
+    pretokenize_regex: str,
+    added_tokens_decoder: Map<str, AddedToken>,
+}
+
+priv const BASE_TOKENS: u64 = 248044
+priv const CONTROL_SLOTS: u64 = 276
+
+pub struct Tokenizer {
+    priv pattern: str,
+    // Insertion order is rank order. The keys double as the byte decoder.
+    priv ranks: Map<Vec<u8>, ()>,
+    priv special: Vec<str>,
+    priv start: u32, priv end: u32,
+    priv think: u32, priv close_think: u32,
+}
+
+priv fn read_ranks(data: [u8]) -> Map<Vec<u8>, ()> fails { GpuError } {
+    let ranks = Map.with_capacity<Vec<u8>, ()>(BASE_TOKENS)
+    let at: u64 = 0
+    while at < data.len() {
+        let first = at
+        let end = std.bytes.next_line(data, mut at)
+        let sep = std.bytes.find_byte(data, first, end, ' ')
+        if sep == first || sep == end {
+            fail GpuError { reason: "tiktoken.model: malformed row at byte $first" }
+        }
+        let pos = sep + 1
+        let rank = std.bytes.parse_u64(data[..end], 10, mut pos) ?? std.u64.MAX
+        if pos != end || rank != ranks.len() || rank >= BASE_TOKENS {
+            fail GpuError { reason: "tiktoken.model: expected rank ${ranks.len()} at byte $first" }
+        }
+        let key = try { std.enc.base64_decode_vec(data[first..sep], .Standard)? } catch {
+            _ => fail GpuError { reason: "tiktoken.model: bad base64 at rank $rank" }
+        }
+        if (rank < 256) != (key.len() == 1) || key.is_empty() {
+            fail GpuError { reason: "tiktoken.model: invalid byte alphabet at rank $rank" }
+        }
+        ranks.insert(move key, ())
+        if ranks.len() != rank + 1 {
+            fail GpuError { reason: "tiktoken.model: duplicate token at rank $rank" }
+        }
+    }
+    if ranks.len() != BASE_TOKENS {
+        fail GpuError { reason: "tiktoken.model: expected $BASE_TOKENS tokens" }
+    }
+    ranks
+}
+
+priv fn control_id(special: [str], name: str) -> u32 fails { GpuError } {
+    for i in 0..special.len() {
+        if special[i] == name { return (BASE_TOKENS + i).to_u32() }
+    }
+    fail GpuError { reason: "tokenizer_config.json: missing $name" }
+}
+
+pub fn load_tokenizer(dir: str) -> Tokenizer needs { std.sys.Fs } fails { std.sys.IoError, GpuError } {
+    let data = std.sys.Fs.read(std.path.join(dir, "tokenizer_config.json"))?
+    let config = try { std.json.decode_bytes<TokenConfig>(data)? } catch {
+        e => fail GpuError { reason: "tokenizer_config.json: $e" }
+    }
+    let special = Vec.filled<str>(CONTROL_SLOTS, "")
+    for key in config.added_tokens_decoder.keys_view() {
+        let id = std.num.parse_u64(key) ?? std.u64.MAX
+        if id < BASE_TOKENS || id >= BASE_TOKENS + CONTROL_SLOTS {
+            fail GpuError { reason: "tokenizer_config.json: invalid control ID $key" }
+        }
+        let .Some(token) = config.added_tokens_decoder.get_view(key) else {
+            fail GpuError { reason: "tokenizer_config.json: missing control ID $key" }
+        }
+        special[id - BASE_TOKENS] = token.content.clone()
+    }
+    for i in 0..special.len() {
+        if special[i].is_empty() { special[i] = "<|reserved_token_${i + BASE_TOKENS}|>" }
+    }
+    let start = control_id(special, "<|im_start|>")?
+    let end = control_id(special, "<|im_end|>")?
+    let think = control_id(special, "<think>")?
+    let close_think = control_id(special, "</think>")?
+    let ranks = read_ranks(std.sys.Fs.read(std.path.join(dir, "tiktoken.model"))?)?
+    Tokenizer { pattern: config.pretokenize_regex, ranks, special, start, end, think, close_think }
+}
+
+// Each live byte offset starts a token. Only its two neighbours can change
+// after a merge. Stale heap entries are discarded by checking the current rank.
+@derive(Copy)
+priv struct BpeNode { prev: u64, next: u64, rank: u64 }
+
+priv fn queue_pair(t: Tokenizer, bytes: [u8], i: u64, mut nodes: [BpeNode], mut heap: std.BinaryHeap<u64>) {
+    let right = nodes[i].next
+    if right == bytes.len() { return }
+    let rank = t.ranks.index_of_slice(bytes[i..nodes[right].next]) ?? std.u64.MAX
+    nodes[i].rank = rank
+    if rank != std.u64.MAX {
+        // Max-heap: lower rank wins, with ties resolved left to right.
+        heap.push(std.u64.MAX - ((rank << 32) | i))
+    }
+}
+
+priv fn bpe(t: Tokenizer, bytes: [u8], mut ids: Vec<u32>) fails { GpuError } {
+    if t.ranks.index_of_slice_opt(bytes) is .Some(rank) {
+        ids.push(rank.to_u32())
+        return
+    }
+    let n = bytes.len()
+    if n > std.u32.MAX.to_u64() { fail GpuError { reason: "BPE piece exceeds 32-bit offsets" } }
+    let nodes = Vec.with_capacity<BpeNode>(n)
+    let heap = std.BinaryHeap.with_capacity<u64>(n)
+    for i in 0..n {
+        nodes.push(BpeNode { prev: if i == 0 { n } else { i - 1 }, next: i + 1, rank: std.u64.MAX })
+    }
+    for i in 0..n { queue_pair(t, bytes, i, mut nodes, mut heap) }
+    while heap.pop() is .Some(item) {
+        let key = std.u64.MAX - item
+        let i = key & 0xffffffff
+        if nodes[i].rank != key >> 32 { continue }
+        let prev = nodes[i].prev
+        let right = nodes[i].next
+        let next = nodes[right].next
+        nodes[right].rank = std.u64.MAX
+        nodes[i].next = next
+        nodes[i].rank = std.u64.MAX
+        if next < n { nodes[next].prev = i }
+        if prev < n { queue_pair(t, bytes, prev, mut nodes, mut heap) }
+        queue_pair(t, bytes, i, mut nodes, mut heap)
+    }
+    let i: u64 = 0
+    while i < n {
+        let next = nodes[i].next
+        let .Some(rank) = t.ranks.index_of_slice_opt(bytes[i..next]) else {
+            fail GpuError { reason: "BPE merge produced an unknown token" }
+        }
+        ids.push(rank.to_u32())
+        i = next
+    }
+}
+
+// Ordinary text never promotes a control-looking substring to a special ID.
+priv fn append_text(t: Tokenizer, text: str, mut ids: Vec<u32>) needs { Regex } fails { GpuError } {
+    if text.is_empty() { return }
+    let lengths = Vec.filled<u64>(text.len(), 0)
+    let count = Regex.split(t.pattern, text, mut lengths)
+    let bytes: [u8] = text
+    let at: u64 = 0
+    for i in 0..count {
+        let end = at + lengths[i]
+        bpe(t, bytes[at..end], mut ids)?
+        at = end
+    }
+    if at != bytes.len() { fail GpuError { reason: "Qwen4 regex did not cover the input" } }
+}
+
+pub fn encode(t: Tokenizer, text: str) -> Vec<u32> needs { Regex } fails { GpuError } {
+    let ids = Vec.new<u32>()
+    append_text(t, text, mut ids)?
+    ids
+}
+
+priv fn append_token(t: Tokenizer, token: u32, mut bytes: std.bytes.Bytes) fails { GpuError } {
+    let vocab = t.ranks.keys_view()
+    let id = token.to_u64()
+    if id < vocab.len() {
+        bytes.push_bytes(vocab[id])
+    } else if id < BASE_TOKENS + CONTROL_SLOTS {
+        bytes.push_str(t.special[id - BASE_TOKENS])
+    } else {
+        fail GpuError { reason: "invalid token ID $id" }
+    }
+}
+
+pub fn decode(t: Tokenizer, ids: [u32]) -> str fails { GpuError } {
+    let bytes = std.bytes.Bytes.new()
+    for token in ids { append_token(t, token, mut bytes)? }
+    // A multibyte character may span several tokens.
+    bytes.into_str_lossy()
+}
+
+// Match Python str.strip() on historical assistant turns, including U+001C–1F.
+priv fn assistant_body(text: str) -> str {
+    let start: u64 = 0
+    let end = text.len()
+    while start < end {
+        let d = std.text.decode_char(text, start)
+        if !std.text.is_whitespace(d.c) && (d.c < 28 || d.c > 31) { break }
+        start = start + d.len
+    }
+    while start < end {
+        let prev = std.text.char_start_before(text, end)
+        let c = std.text.decode_char(text, prev).c
+        if !std.text.is_whitespace(c) && (c < 28 || c > 31) { break }
+        end = prev
+    }
+    text[start..end].clone()
+}
+
+priv fn chat_header(t: Tokenizer, role: str, mut ids: Vec<u32>) needs { Regex } fails { GpuError } {
+    ids.push(t.start)
+    append_text(t, "$role\n", mut ids)?
+    if role == "assistant" {
+        ids.push(t.think)
+        ids.push(t.close_think)
+    }
+}
+
+priv fn chat_turn(t: Tokenizer, role: str, text: str, mut ids: Vec<u32>) needs { Regex } fails { GpuError } {
+    if role != "system" && role != "user" && role != "assistant" && role != "tool" {
+        fail GpuError { reason: "unsupported chat role: $role" }
+    }
+    chat_header(t, role, mut ids)?
+    if role == "assistant" {
+        append_text(t, assistant_body(text), mut ids)?
+    } else {
+        append_text(t, text, mut ids)?
+    }
+    if role == "tool" { append_text(t, "\n", mut ids)? }
+    ids.push(t.end)
+    append_text(t, "\n", mut ids)?
+}
+
+pub fn chat_tokens(t: Tokenizer, messages: [Message]) -> Vec<u32> needs { Regex } fails { GpuError } {
+    let ids = Vec.new<u32>()
+    chat_turn(t, "system", "Reasoning effort is set to off.", mut ids)?
+    for m in messages {
+        if m.role == "developer" { chat_turn(t, "system", m.content, mut ids)? }
+        else { chat_turn(t, m.role, m.content, mut ids)? }
+    }
+    chat_header(t, "assistant", mut ids)?
+    ids
+}

@@ -11,7 +11,16 @@ from datetime import datetime, timezone
 from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
+from uuid import uuid4
+
+if __package__:
+    from . import protocol
+else:
+    import protocol
+
+
+PROTOCOL = 'standalone zero-shot short reasoning v1'
 
 
 DATA = Path(__file__).resolve().parents[1] / 'build' / 'data'
@@ -124,78 +133,161 @@ def final_answer(row, text):
     return parse(row, last)
 
 
-def evaluate(url, settings, item):
+def settings(model, seed):
+    return {
+        'model': model, 'temperature': 0, 'seed': seed, 'max_tokens': 512, 'stream': False,
+        'chat_template_kwargs': {'enable_thinking': False}, 'return_token_ids': True,
+    }
+
+
+def request(config, row):
+    return dict(config, messages=[{'role': 'user', 'content': prompt(row)}])
+
+
+def score(item, result):
     qid, group, row = item
     expected = parse(row, row['answer'].split('#### ')[-1])
     if expected is None:
         raise ValueError(f'invalid gold answer at {qid}')
-    messages = [{'role': 'user', 'content': prompt(row)}]
-    body = json.dumps(dict(settings, messages=messages), sort_keys=True).encode()
-    request = Request(url + '/v1/chat/completions', body, {'Content-Type': 'application/json'})
-    start = time.perf_counter()
-    with urlopen(request, timeout=300) as response:
-        reply = json.load(response)
-    seconds = time.perf_counter() - start
-    choice = reply['choices'][0]
-    usage = reply['usage']
-    runtime = reply['tensorfold']
-    if runtime.get('enable_thinking') or usage.get('completion_tokens_details', {}).get('reasoning_tokens'):
-        raise ValueError('server enabled thinking')
-    text = choice['message']['content']
-    answer = final_answer(row, text) if choice['finish_reason'] == 'stop' else None
+    prediction = final_answer(row, result['response']) if result['finish_reason'] == 'stop' else None
+    return {'id': qid, 'stratum': group, 'expected': expected,
+            'prediction': prediction, 'correct': prediction == expected}
+
+
+def evaluate(url, config, item, label):
+    body = request(config, item[2])
+    result = protocol.complete(url, label, body)
+    protocol.validate(result, label, body)
+    return dict(result, **score(item, result))
+
+
+def check_item(result, item, config, label):
+    protocol.validate(result, label, request(config, item[2]))
+    if any(result[k] != v for k, v in score(item, result).items()):
+        raise ValueError(f'inconsistent score or question at {item[0]}')
+
+
+def selected(name, seed, limit):
+    rows = load(name)
+    items = select(name, rows, seed, limit)
+    if not items or len({i[0] for i in items}) != len(items):
+        raise ValueError(f'empty or duplicate question set for {name}')
+    return len(rows), items
+
+
+def counts(items, population):
+    correct = sum(i['correct'] for i in items)
     return {
-        'id': qid, 'stratum': group, 'request_sha256': hashlib.sha256(body).hexdigest(),
-        'expected': expected, 'prediction': answer, 'correct': expected == answer,
-        'response': text, 'finish_reason': choice['finish_reason'], 'seconds': seconds,
-        'prompt_tokens': usage['prompt_tokens'], 'completion_tokens': usage['completion_tokens'],
-        'token_ids': runtime['token_ids'], 'engine': runtime.get('engine'),
-        'sampling': runtime.get('sampling'), 'drafts': runtime.get('drafts'),
+        'scope': 'full' if len(items) == population else 'subset',
+        'population': population, 'evaluated': len(items), 'correct': correct,
+        'invalid': sum(i['prediction'] is None for i in items),
+        'accuracy': correct / len(items),
     }
 
 
-def run(url, model, seed, limit):
-    settings = {
-        'model': model, 'temperature': 0, 'seed': seed, 'max_tokens': 512, 'stream': False,
-        'chat_template_kwargs': {'enable_thinking': False}, 'return_token_ids': True,
-    }
-    report = {
-        'started_utc': datetime.now(timezone.utc).isoformat(), 'url': url,
-        'protocol': 'zero-shot short reasoning v1', 'split': 'test', 'limit': limit,
-        'settings': settings, 'sources': SOURCES, 'datasets': {},
-    }
+def receipt_dir(root, context, resume):
+    # A fresh evaluation cannot inherit the tail of an older, interrupted run.
+    manifest = root / 'current.json'
+    if resume and manifest.exists():
+        saved = json.loads(manifest.read_bytes())
+        if saved['context'] != context:
+            raise ValueError(f'{manifest}: different checkpoint, executable or protocol; start without --resume')
+        session = saved['session']
+        if not re.fullmatch('[0-9a-f]{32}', session):
+            raise ValueError('invalid receipt session')
+    else:
+        session = uuid4().hex
+        protocol.save(manifest, {'context': context, 'session': session})
+    return root / session
+
+
+def run(url, model, seed, limit, label='bloodflow', **options):
+    return next(rounds(url, model, seed, limit, label, **options))
+
+
+def rounds(url, model, seed, limit, label, *, receipts=None, identity=None, resume=False, batch=0):
+    """Yield between server turns. Only new completions consume a turn."""
+    config = settings(model, seed)
+    context = {'label': label, 'protocol': PROTOCOL, 'split': 'test', 'limit': limit,
+               'settings': config, 'sources': SOURCES, 'identity': identity}
+    if resume and (not receipts or not identity):
+        raise ValueError('--resume needs a bound checkpoint and engine')
+    directory = receipt_dir(receipts, context, resume) if receipts else None
+    report = dict(context, started_utc=datetime.now(timezone.utc).isoformat(), url=url, datasets={})
     start = time.perf_counter()
-    for name in SOURCES:
-        rows = load(name)
-        items = [evaluate(url, settings, item) for item in select(name, rows, seed, limit)]
-        correct = sum(i['correct'] for i in items)
-        report['datasets'][name] = {
-            'scope': 'full' if len(items) == len(rows) else 'subset',
-            'population': len(rows), 'evaluated': len(items), 'correct': correct,
-            'invalid': sum(i['prediction'] is None for i in items),
-            'accuracy': correct / len(items), 'items': items,
-        }
-    report['seconds'] = time.perf_counter() - start
-    return report
+    splits = {name: selected(name, seed, limit) for name in SOURCES}
+    results = {name: [] for name in splits}
+    work = [(name, i, item) for name, (_, questions) in splits.items() for i, item in enumerate(questions)]
+    if batch:
+        # Advance both test splits in proportion to their populations.
+        work.sort(key=lambda job: job[1] / len(splits[job[0]][1]))
+    fresh = 0
+    for name, _, item in work:
+        path = directory / name / f'{item[0]}.json' if directory else None
+        if path and path.exists():
+            saved = json.loads(path.read_bytes())
+            result = saved['result']
+            if saved['sha256'] != protocol.digest([directory.name, name, result]):
+                raise ValueError(f'corrupt receipt: {path}')
+            check_item(result, item, config, label)
+        else:
+            if batch and fresh == batch:
+                yield None
+                fresh = 0
+            result = evaluate(url, config, item, label)
+            if path:
+                protocol.save(path, {'result': result, 'sha256': protocol.digest([directory.name, name, result])})
+            fresh += 1
+        results[name].append(result)
+        done = len(results[name])
+        if directory and (not batch or fresh != 0):
+            progress = {key: {'evaluated': len(rows), 'total': len(splits[key][1])}
+                        for key, rows in results.items()}
+            protocol.save(receipts / 'progress.json', {
+                'session': directory.name, 'label': label, 'datasets': progress,
+                'updated_utc': datetime.now(timezone.utc).isoformat(),
+            })
+        if done == 1 or done % 100 == 0:
+            print(f'{label} {name}: {done}/{len(splits[name][1])}', flush=True)
+    for name, items in results.items():
+        report['datasets'][name] = dict(counts(items, splits[name][0]), items=items)
+    report['elapsed_this_run_s'] = time.perf_counter() - start
+    yield report
+
+
+def validate(report):
+    config = report['settings']
+    if (report['protocol'] != PROTOCOL or report['sources'] != SOURCES or report['split'] != 'test'
+            or report['label'] not in protocol.LABELS or report['datasets'].keys() != SOURCES.keys()
+            or config != settings(config['model'], config['seed'])):
+        raise ValueError('incompatible quality report')
+    for name, dataset in report['datasets'].items():
+        population, questions = selected(name, config['seed'], report['limit'])
+        items = dataset['items']
+        if len(items) != len(questions):
+            raise ValueError(f'missing or extra completions for {name}')
+        for item, result in zip(questions, items):
+            check_item(result, item, config, report['label'])
+        if any(dataset[k] != v for k, v in counts(items, population).items()):
+            raise ValueError(f'inconsistent scores for {name}')
 
 
 def compare(left, right):
-    def inputs(dataset):
-        return [(i['id'], i['request_sha256'], i['expected']) for i in dataset['items']]
-
-    for key in ('sources', 'protocol', 'split', 'settings'):
+    for key in ('sources', 'protocol', 'split', 'settings', 'limit'):
         if left[key] != right[key]:
             raise ValueError(f'different {key}')
+    for report in (left, right):
+        validate(report)
     results = {}
     for name in SOURCES:
         a, b = left['datasets'][name], right['datasets'][name]
-        if inputs(a) != inputs(b):
-            raise ValueError(f'different inputs for {name}')
         pairs = list(zip(a['items'], b['items']))
         results[name] = {
             'scope': a['scope'], 'evaluated': len(pairs), 'population': a['population'],
             'left_correct': a['correct'], 'right_correct': b['correct'],
             'accuracy_delta': b['accuracy'] - a['accuracy'],
             'changed_predictions': [x['id'] for x, y in pairs if x['prediction'] != y['prediction']],
+            'changed_prompts': [x['id'] for x, y in pairs if x['prompt_token_ids'] != y['prompt_token_ids']],
             'changed_tokens': [x['id'] for x, y in pairs if x['token_ids'] != y['token_ids']],
         }
     return results
@@ -210,6 +302,7 @@ def main():
     parser.add_argument('--url', help='server root, e.g. http://127.0.0.1:8080')
     parser.add_argument('--model', help='served model ID (use the same ID on both servers)')
     parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--label', choices=protocol.LABELS, default='bloodflow')
     size = parser.add_mutually_exclusive_group()
     size.add_argument('--limit', type=int, default=14, help='questions per dataset (default 14)')
     size.add_argument('--full', action='store_true', help='run both complete test splits')
@@ -225,9 +318,8 @@ def main():
             parser.error('provide --model and a local HTTP --url')
         if not 1 <= args.limit <= 1319:
             parser.error('--limit must be 1 to 1319, or use --full')
-        report = run(args.url.rstrip('/'), args.model, args.seed, None if args.full else args.limit)
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(report, indent=2) + '\n')
+        report = run(args.url.rstrip('/'), args.model, args.seed, None if args.full else args.limit, args.label)
+        protocol.save(args.output, report)
         for name, result in report['datasets'].items():
             print(f"{name} {result['scope']}: {result['correct']}/{result['evaluated']} correct "
                   f"({result['population']} test questions available)")

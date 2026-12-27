@@ -1,0 +1,185 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+// One device and one serial queue per process. Blood schedules all work and
+// owns the lifetimes: session allocations precede per-submission uploads.
+typedef struct { uint64_t id, offset, size; } View;
+static id<MTLDevice> device;
+static id<MTLLibrary> library;
+static id<MTLCommandQueue> queue;
+static id<MTLCommandBuffer> command;
+static id<MTLComputeCommandEncoder> compute;
+static NSMutableDictionary<NSString *, id<MTLComputePipelineState>> *pipelines;
+static NSMutableArray<id<MTLBuffer>> *storage;
+static NSUInteger permanent;
+
+uint64_t bf_time(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+uint8_t bf_open(void) {
+    @autoreleasepool {
+        if (device) return 0;
+        device = MTLCreateSystemDefaultDevice();
+        queue = [device newCommandQueue];
+        NSURL *dir = NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent;
+        NSError *error = nil;
+        library = [device newLibraryWithURL:[dir URLByAppendingPathComponent:@"bloodflow.metallib"] error:&error];
+        if (!library || !queue || !device.hasUnifiedMemory) {
+            NSLog(@"Metal initialisation failed: %@", error);
+            return 0;
+        }
+        storage = [NSMutableArray new];
+        pipelines = [NSMutableDictionary new];
+        return 1;
+    }
+}
+
+void bf_close(void) {
+    if (compute) [compute endEncoding];
+    compute = nil;
+    command = nil;
+    pipelines = nil;
+    storage = nil;
+    permanent = 0;
+    library = nil;
+    queue = nil;
+    device = nil;
+}
+
+static uint64_t keep(id<MTLBuffer> b, BOOL transient) {
+    if (!b || !storage || (!transient && permanent != storage.count)) return 0;
+    [storage addObject:b];
+    if (!transient) permanent = storage.count;
+    return storage.count;
+}
+
+static id<MTLBuffer> resolve(const View *v) {
+    if (!v->id || v->id > storage.count) return nil;
+    id<MTLBuffer> b = storage[v->id-1];
+    if (v->offset > b.length || v->size > b.length - v->offset) return nil;
+    return b;
+}
+
+uint64_t bf_alloc(uint64_t bytes) {
+    @autoreleasepool {
+        if (!bytes || bytes > device.maxBufferLength) return 0;
+        return keep([device newBufferWithLength:bytes options:MTLResourceStorageModeShared], NO);
+    }
+}
+
+uint64_t bf_map(const void *path, size_t n, uint64_t *length) {
+    @autoreleasepool {
+        if (!n || memchr(path, 0, n)) return 0;
+        NSString *name = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding];
+        if (!name) return 0;
+        int fd = open(name.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0) return 0;
+        struct stat st;
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+            (uint64_t)st.st_size > device.maxBufferLength) { close(fd); return 0; }
+        const size_t page = getpagesize();
+        size_t bytes = ((size_t)st.st_size + page - 1) & ~(page - 1);
+        void *p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+        close(fd);
+        if (p == MAP_FAILED) return 0;
+        id<MTLBuffer> b = [device newBufferWithBytesNoCopy:p length:bytes options:MTLResourceStorageModeShared
+            deallocator:^(void *addr, NSUInteger len) { munmap(addr, len); }];
+        if (!b) { munmap(p, bytes); return 0; }
+        *length = st.st_size;
+        return keep(b, NO);
+    }
+}
+
+uint64_t bf_stage(const void *data, size_t bytes) {
+    @autoreleasepool {
+        if (!bytes || bytes > device.maxBufferLength) return 0;
+        return keep([device newBufferWithBytes:data length:bytes options:MTLResourceStorageModeShared], YES);
+    }
+}
+
+uint8_t bf_download(const View *v, void *data, size_t bytes) {
+    @autoreleasepool {
+        id<MTLBuffer> b = resolve(v);
+        if (!b || bytes > v->size) return 0;
+        memcpy(data, (const char *)b.contents + v->offset, bytes);
+        return 1;
+    }
+}
+
+uint8_t bf_upload(const View *v, const void *data, size_t bytes) {
+    @autoreleasepool {
+        id<MTLBuffer> b = resolve(v);
+        if (!b || bytes > v->size) return 0;
+        memcpy((char *)b.contents + v->offset, data, bytes);
+        return 1;
+    }
+}
+
+static void begin(void) {
+    if (!command) command = [queue commandBuffer];
+}
+
+uint8_t bf_blit(const View *src, const View *dst, uint8_t zero) {
+    @autoreleasepool {
+        id<MTLBuffer> from = resolve(src), to = resolve(dst);
+        if (!from || !to || src->size != dst->size) return 0;
+        begin();
+        if (compute) { [compute endEncoding]; compute = nil; }
+        id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
+        if (!blit) return 0;
+        if (zero) [blit fillBuffer:to range:NSMakeRange(dst->offset, dst->size) value:0];
+        else [blit copyFromBuffer:from sourceOffset:src->offset toBuffer:to destinationOffset:dst->offset size:src->size];
+        [blit endEncoding];
+        return 1;
+    }
+}
+
+uint8_t bf_dispatch(const void *key, size_t length, const View *views, size_t count,
+                    const uint32_t *args, size_t nargs, uint64_t x, uint64_t y, uint64_t threads) {
+    @autoreleasepool {
+        if (!key || !length || !threads || !x || !y || count > 30 || nargs > 1024) return 0;
+        NSString *name = [[NSString alloc] initWithBytes:key length:length encoding:NSUTF8StringEncoding];
+        if (!name) return 0;
+        id<MTLComputePipelineState> pipeline = pipelines[name];
+        if (!pipeline) {
+            NSError *error = nil;
+            id<MTLFunction> fn = [library newFunctionWithName:name];
+            if (fn) pipeline = [device newComputePipelineStateWithFunction:fn error:&error];
+            if (!pipeline) { NSLog(@"Cannot compile %@: %@", name, error); return 0; }
+            pipelines[name] = pipeline;
+        }
+        if (threads > pipeline.maxTotalThreadsPerThreadgroup) return 0;
+        begin();
+        if (!compute) compute = [command computeCommandEncoder];
+        if (!compute) return 0;
+        [compute setComputePipelineState:pipeline];
+        for (NSUInteger i=0; i<count; i++) {
+            id<MTLBuffer> b = resolve(&views[i]);
+            if (!b || views[i].size == 0) return 0;
+            [compute setBuffer:b offset:views[i].offset atIndex:i];
+        }
+        if (nargs) [compute setBytes:args length:nargs*sizeof(*args) atIndex:30];
+        [compute dispatchThreadgroups:MTLSizeMake(x, y, 1) threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
+        return 1;
+    }
+}
+
+uint8_t bf_end(uint8_t submit) {
+    @autoreleasepool {
+        if (compute) { [compute endEncoding]; compute = nil; }
+        BOOL ok = YES;
+        if (command && submit) {
+            [command commit];
+            [command waitUntilCompleted];
+            ok = command.status == MTLCommandBufferStatusCompleted;
+            if (!ok) NSLog(@"Metal command failed: %@", command.error);
+        }
+        command = nil;
+        [storage removeObjectsInRange:NSMakeRange(permanent, storage.count - permanent)];
+        return ok;
+    }
+}

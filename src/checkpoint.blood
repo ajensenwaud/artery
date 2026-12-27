@@ -24,6 +24,9 @@ priv fn checkpoint_json<T: std.Json>(dir: str, name: str, limit: u64) -> T
 @derive(std.Json, Eq)
 priv struct AffineQuant { group_size: u64, bits: u64, mode: str }
 
+@derive(std.Json, Copy)
+priv struct RotaryGeometry { rope_theta: u64, partial_rotary_factor: f64 }
+
 @derive(std.Json)
 priv struct TextGeometry {
     model_type: str, vocab_size: u64, hidden_size: u64, num_hidden_layers: u64,
@@ -35,6 +38,9 @@ priv struct TextGeometry {
     full_attention_interval: u64, layer_types: Vec<str>,
     max_position_embeddings: u64, hc_count: u64, hc_lowrank: u64,
     ple_layer_ids: Vec<u64>, ple_embed_dim: u64, split_ngram_parts: u64,
+    eos_token_id: u32, rms_norm_eps: f64, output_gate_type: str, rope_parameters: RotaryGeometry,
+    indexer_budget: u64, indexer_compress_ratio: u64, indexer_head_dim: u64, indexer_n_heads: u64,
+    indexer_kv_heads: u64, ngram_size: u64, heads_per_ngram: u64, ple_conv_kernel_size: u64,
 }
 
 @derive(std.Json)
@@ -62,6 +68,13 @@ priv fn check_geometry(config: QwenConfig) fails { InvalidCheckpoint } {
         t.linear_key_head_dim != 128 || t.linear_value_head_dim != 128 || t.linear_conv_kernel_dim != 4 ||
         t.full_attention_interval != 4 || t.layer_types.len() != 40 {
         fail InvalidCheckpoint { reason: "config.json: unsupported attention geometry" }
+    }
+    if t.eos_token_id != 248044 || t.rms_norm_eps != 0.000001 || t.output_gate_type != "sigmoid" ||
+        t.rope_parameters.rope_theta != 10000000 || t.rope_parameters.partial_rotary_factor != 0.25 ||
+        t.indexer_budget != 2048 || t.indexer_compress_ratio != 4 || t.indexer_head_dim != 128 ||
+        t.indexer_n_heads != 4 || t.indexer_kv_heads != 1 || t.ngram_size != 3 ||
+        t.heads_per_ngram != 8 || t.ple_conv_kernel_size != 4 {
+        fail InvalidCheckpoint { reason: "config.json: incompatible rotary, indexer, PLE or gate configuration" }
     }
     for i in 0..40 {
         let kind = if i % 4 == 3 { "full_attention" } else { "linear_attention" }
