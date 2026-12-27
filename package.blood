@@ -1,0 +1,15 @@
+Package {
+    name: "bloodflow"
+    version: "0.1.0"
+    toolchain: "0.0.25"
+    entry: "bloodflow.main"
+    src: "src"
+    ffi: Ffi {
+        symbols: ["bf_*"]
+        macos: Link {
+            c_sources: ["native/metal.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["Metal", "Foundation"]
+        }
+    }
+}

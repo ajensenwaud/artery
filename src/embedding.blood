@@ -1,0 +1,43 @@
+namespace bloodflow
+
+priv fn unpack_bf16(bytes: [u8], i: u64) -> f32 {
+    let bits = (bytes[i].to_u32() << 16) | (bytes[i + 1].to_u32() << 24)
+    std.f32.from_bits(bits)
+}
+
+// Round a finite FP32 result to nearest BF16, ties to even.
+priv fn round_bf16(x: f32) -> u16 {
+    let bits = std.f32.to_bits(x)
+    let upper = bits >> 16
+    let lower = bits & 65535
+    if lower > 32768 || (lower == 32768 && (upper & 1) != 0) {
+        return (upper + 1).to_u16()
+    }
+    upper.to_u16()
+}
+
+// The native loader lends the selected row and its two BF16 parameter spans.
+@export("bf_embed8")
+pub fn bf_embed8(codes: [u8], scales: [u8], biases: [u8], mut dst: [u16]) -> u8 {
+    if codes.len() != 2048 || dst.len() != 2048 || scales.len() != 64 || biases.len() != 64 { return 0 }
+    for group in 0..32 {
+        let scale = unpack_bf16(scales, group * 2)
+        let bias = unpack_bf16(biases, group * 2)
+        for col in 0..64 {
+            let i = group * 64 + col
+            dst[i] = round_bf16(std.f32.fma(codes[i].to_f32(), scale, bias))
+        }
+    }
+    1
+}
+
+test "BF16 half-way values round to the even neighbour" {
+    assert round_bf16(std.f32.from_bits(0x3f808000)) == 0x3f80
+    assert round_bf16(std.f32.from_bits(0xbf818000)) == 0xbf82
+}
+
+test "invalid embedding spans are rejected before writing" {
+    let dst = Vec.filled<u16>(2048, 17)
+    assert bf_embed8([], [], [], mut dst) == 0
+    assert dst[0] == 17
+}

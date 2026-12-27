@@ -1,0 +1,7 @@
+/.tools/
+/.blood/
+/build/
+/bloodflow
+__pycache__/
+*.safetensors
+*.tffp6

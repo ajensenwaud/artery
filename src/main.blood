@@ -1,0 +1,39 @@
+namespace bloodflow
+
+priv extern service Metal {
+    fn lookup(input: [u8], mut output: [u8]) -> u8 = "bf_lookup"
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, InvalidCheckpoint } {
+    let args = std.os.args()
+    if args.len() != 2 || args[0] != "check" {
+        std.sys.Stdio.eprintln("usage: bloodflow check MODEL_DIR")
+        return 2
+    }
+    validate_model(args[1])?
+    let ids: Vec<u32> = [0, 42, 248044, 248319]
+    let rows = embedding_rows(args[1], ids)?
+    let gpu = Vec.filled<u8>(ids.len() * 4096, 0)
+    let status = provide { Metal } { Metal.lookup(rows, mut gpu) }
+    if status != 0 {
+        std.sys.Stdio.eprintln("Metal lookup failed (status $status)")
+        return status
+    }
+    let cpu = Vec.filled<u16>(2048, 0)
+    for r in 0..ids.len() {
+        let start = r * 2176
+        let row = rows[start..start + 2176]
+        if bf_embed8(row[..2048], row[2048..2112], row[2112..], mut cpu) != 1 { return 1 }
+        for j in 0..2048 {
+            let i = r * 4096 + j * 2
+            let bits = gpu[i].to_u16() | (gpu[i + 1].to_u16() << 8)
+            if cpu[j] != bits {
+                std.sys.Stdio.eprintln("embedding mismatch: token ${ids[r]}, column $j")
+                return 1
+            }
+        }
+    }
+    std.sys.Stdio.write_out("Qwen4-35B-A3B: Blood and Metal agree on 8192 BF16 embedding values\n")?
+    0
+}

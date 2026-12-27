@@ -1,0 +1,45 @@
+namespace bloodflow
+
+// A snapshot stores only accepted KV positions. Pool blocks are indivisible:
+// restoring a partially written block would leak the rejected suffix.
+@export("bf_prefix")
+pub fn prefix_sizes(pos: u64, capacity: u64, mut sizes: [u64]) -> u8 {
+    if capacity == 0 || capacity > 1048576 || pos > capacity || sizes.len() != 3 { return 0 }
+    sizes[0] = pos * 2 * 256 * 2 // each of K and V: two BF16 heads
+    sizes[1] = pos * 128 * 2
+    sizes[2] = (pos / 4) * 128 * 2
+    1
+}
+
+// Frame zero is live; one is the pre-forward base. Verification keeps a
+// frame per candidate, whereas wide prefill saves only its final state.
+@export("bf_keep_frame")
+pub fn keep_frame(rows: u64, keep: u64, window: u64, last_only: u32) -> u64 {
+    if rows == 0 || keep > rows || window == 0 || window > 128 { return 0 }
+    if last_only == 0 && rows > window { return 0 }
+    if keep == 0 { return 1 }
+    if last_only != 0 { return if keep == rows { 2 } else { 0 } }
+    keep + 1
+}
+
+test "prefix includes only complete pooled blocks" {
+    let sizes: [u64; 3] = [0, 0, 0]
+    assert prefix_sizes(3, 5, mut sizes) == 1
+    assert sizes[0] == 3072 && sizes[1] == 768 && sizes[2] == 0
+    assert prefix_sizes(5, 5, mut sizes) == 1
+    assert sizes[2] == 256
+    assert prefix_sizes(6, 5, mut sizes) == 0
+    assert prefix_sizes(0, 5, mut sizes) == 1
+    assert sizes[0] == 0 && sizes[1] == 0 && sizes[2] == 0
+}
+
+test "acceptance follows the candidate frame or rolls back to base" {
+    for n in 1..17 {
+        for k in 0..=n { assert keep_frame(n, k, 16, 0) == k + 1 }
+        assert keep_frame(n, n + 1, 16, 0) == 0
+    }
+    assert keep_frame(128, 0, 16, 1) == 1
+    assert keep_frame(128, 127, 16, 1) == 0
+    assert keep_frame(128, 128, 16, 1) == 2
+    assert keep_frame(128, 128, 16, 0) == 0
+}

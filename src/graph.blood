@@ -1,0 +1,75 @@
+namespace bloodflow
+
+// The bytecode ABI is shared with native/forward.zig. A layer ends at a
+// residual write; only the target can fuse the next normalization into it.
+priv const PLE: u8 = 1
+priv const MIX_ATTN: u8 = 2
+priv const GDN: u8 = 3
+priv const QSA: u8 = 4
+priv const ADD_ATTN: u8 = 5
+priv const MIX_MLP: u8 = 6
+priv const EXPERTS: u8 = 7
+priv const ADD: u8 = 8
+priv const ADD_NEXT: u8 = 9
+priv const ADD_READOUT: u8 = 10
+priv const READOUT: u8 = 11
+
+// Input descriptors: bit 0 = indexed attention, bit 1 = n-gram embedding.
+// Validate the complete layout before dispatch; no partially queued layers.
+@export("bf_plan")
+pub fn bf_plan(layout: [u8], mut ops: [u8]) -> u64 {
+    let draft = layout.len() == 1
+    if !draft && layout.len() != 40 { return 0 }
+    let required: u64 = if draft { 7 } else { 242 }
+    if ops.len() < required { return 0 }
+    let n: u64 = 0
+    for i in 0..layout.len() {
+        let indexed = draft || i % 4 == 3
+        // The checkpoint's ple_layer_ids are one-based; graph slots are zero-based.
+        let ple = !draft && i == 1
+        let expected: u8 = if ple { 2 } else if indexed { 1 } else { 0 }
+        if layout[i] != expected { return 0 }
+        if ple {
+            ops[n] = PLE
+            n += 1
+        }
+        ops[n] = MIX_ATTN
+        ops[n + 1] = if indexed { QSA } else { GDN }
+        ops[n + 2] = ADD_ATTN
+        ops[n + 3] = MIX_MLP
+        ops[n + 4] = EXPERTS
+        // Never fuse the next normalization across a PLE convolution.
+        ops[n + 5] = if draft || i == 0 { ADD } else if i == 39 { ADD_READOUT } else { ADD_NEXT }
+        n += 6
+    }
+    ops[n] = READOUT
+    n + 1
+}
+
+test "target preserves the PLE barrier and indexed attention cadence" {
+    let layout = Vec.filled<u8>(40, 0)
+    for i in 0..10 { layout[i * 4 + 3] = 1 }
+    layout[1] = 2
+    let ops = Vec.filled<u8>(242, 0)
+    assert bf_plan(layout, mut ops) == 242
+    assert ops[1] == GDN
+    assert ops[5] == ADD && ops[6] == PLE && ops[12] == ADD_NEXT
+    assert ops[20] == QSA
+    assert ops[240] == ADD_READOUT && ops[241] == READOUT
+    layout[39] = 0
+    assert bf_plan(layout, mut ops) == 0
+    layout[39] = 1
+    layout[1] = 0
+    layout[2] = 2
+    assert bf_plan(layout, mut ops) == 0
+}
+
+test "MTP is one indexed block, with no next-layer fusion" {
+    let ops = Vec.filled<u8>(7, 0)
+    assert bf_plan([1], mut ops) == 7
+    assert ops[1] == QSA && ops[5] == ADD && ops[6] == READOUT
+    assert bf_plan([0], mut ops) == 0
+    assert bf_plan([], mut ops) == 0
+    let short = Vec.filled<u8>(6, 0)
+    assert bf_plan([1], mut short) == 0
+}
