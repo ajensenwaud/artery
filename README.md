@@ -7,7 +7,7 @@ Artery is a prototype for measuring **Blood versus Zig in a working AI inference
 Clone the repo and run:
 
 ```sh
-./control/benchmark.sh --wait-ac
+./control/benchmark.sh
 ```
 
 **Before you start:** use an Apple Silicon Mac, Python 3.9 or newer, and full Xcode with the Metal toolchain. If Metal is missing, run `xcodebuild -downloadComponent MetalToolchain`. Allow approx. **60 GB of free disk**. We tested on a 128 GB M5 Max -- the minimum usable memory has not been established.
