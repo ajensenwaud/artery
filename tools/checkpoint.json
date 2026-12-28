@@ -1,0 +1,230 @@
+{
+  "repo": "TensorFold/Qwen4-35B-A3B-TFQ-Ultra-4.50bpw",
+  "revision": "ecc9af014a43f7fe9d2774f008dae816544dfce4",
+  "files": {
+    "LICENSE": [
+      11544,
+      "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"
+    ],
+    "config.json": [
+      4005,
+      "e932acd58836dbb67c0ee07d364d96046f35908e98e1799225831a670cc60edf"
+    ],
+    "configuration.json": [
+      29,
+      "8fa209ef18ac53dea0c47cf8d6f4e92c907565a4971bee413c1772e314a251fa"
+    ],
+    "generation_config.json": [
+      201,
+      "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"
+    ],
+    "model-nonmoe-00001-of-00006.safetensors": [
+      4480105026,
+      "5a31cf1c8bef11dfa3db9e4743e83ace48d87866f3a5d8f8686555ac76e0a346"
+    ],
+    "model-nonmoe-00002-of-00006.safetensors": [
+      4480104904,
+      "0547cc2157f0871001d635b55a21e2d2965108839a511b579dcd275936bcf3ff"
+    ],
+    "model-nonmoe-00003-of-00006.safetensors": [
+      4480104904,
+      "cb7a63bb00236b4b9fe04670e8b32076770052ab5f550289b67731bf5f034da3"
+    ],
+    "model-nonmoe-00004-of-00006.safetensors": [
+      4480104920,
+      "f5817ecc76cd43aa5b3fd435ad39509a727e9cd729ba072dd1fad59347c281ba"
+    ],
+    "model-nonmoe-00005-of-00006.safetensors": [
+      3601432264,
+      "a4b5be88bdcc315dad26aceda6268897172789ffd814094e5da7fec2c4d25c62"
+    ],
+    "model-nonmoe-00006-of-00006.safetensors": [
+      4133864256,
+      "e8710fea5204979eec06f0f06fb95d58904b2d2ca91fd80bd16285f5b27a190b"
+    ],
+    "model.safetensors.index.json": [
+      249671,
+      "d49cadf896e7ba04906a29de8a4613aaca8b1e9ceb856a8531a9869e5bc80ce8"
+    ],
+    "moe_L00.tffp6": [
+      509853696,
+      "124508e02613b0af00fe2023830f9f4c4c9bbc8fa4c2452d08a9ba3f47a6f20c"
+    ],
+    "moe_L01.tffp6": [
+      446218240,
+      "b3d778a9601322ea4f1dc27ae1a220ae60fac1d0278adc43d93f8ec8bd2769d6"
+    ],
+    "moe_L02.tffp6": [
+      447922176,
+      "736ad426d0f9316aac6163b659c68e4cb2cb85b9dbb9f182a4ea18ee3fefb3d8"
+    ],
+    "moe_L03.tffp6": [
+      450805760,
+      "686ff5774b5282d9cba25756effb1e7d93b9b0c6cdf79e64334c379d4cae197e"
+    ],
+    "moe_L04.tffp6": [
+      446218240,
+      "e0c690c0f93a4213a03c61a6a9b030ffa3b9939bf09cce1cb0564fd65938774f"
+    ],
+    "moe_L05.tffp6": [
+      446218240,
+      "328aa479e581d0fb6268d40b677eb129942730aa9fd2d296a850ceb8054a21bf"
+    ],
+    "moe_L06.tffp6": [
+      460308480,
+      "54fde17cd26c3e483e96e5b3dda8a209f1e51ec775e397094187f0233c0255b8"
+    ],
+    "moe_L07.tffp6": [
+      464306176,
+      "979adb06dba556b24c4e9d3d6b70bff59fff5747eed81e461960363f0d064873"
+    ],
+    "moe_L08.tffp6": [
+      467124224,
+      "9e44b52a632366cee0e98971bf14e66ecc272c0b278154b13a34efd9e24c3526"
+    ],
+    "moe_L09.tffp6": [
+      468369408,
+      "b1f6fcb651c31675ac256570731043f85e4b9797cea275a85cfa89ad42cd0030"
+    ],
+    "moe_L10.tffp6": [
+      466206720,
+      "9369dc7bde8c63cd83f262bfe26716a9a632029b985c047a4bc09f9deeb331b3"
+    ],
+    "moe_L11.tffp6": [
+      467320832,
+      "a44a6d5cb724905f596593afd10eedf459ae2bc5a1e5ae00a35c1b8efab32b62"
+    ],
+    "moe_L12.tffp6": [
+      470728704,
+      "f1e977a902ab577ff1739b5669f75dcea7015a5a41166d21125ee4d40d3cf1bc"
+    ],
+    "moe_L13.tffp6": [
+      473874432,
+      "3d943c2a3358d03f4d953cf1384207c1852ee5a83b93bdf03817181b57d11891"
+    ],
+    "moe_L14.tffp6": [
+      446218240,
+      "501c0b2966a1513eced4508a2a6713a84f3168ed3a286f2a9cffed915ed7fb55"
+    ],
+    "moe_L15.tffp6": [
+      480493568,
+      "39e65a89e46296dce77f8cf4eb5d631c4f5e288748d7bb9090777cce6dd99153"
+    ],
+    "moe_L16.tffp6": [
+      484818944,
+      "85188064cc0437b4eeefcb5be668e4dfc8ce5fee9570f6ad8c0f5e5288f51b4c"
+    ],
+    "moe_L17.tffp6": [
+      475643904,
+      "3e4a35f0356b4d2769af19f8bb1ed37c55ce826fe9cea2c7a9d0ea68b4241e54"
+    ],
+    "moe_L18.tffp6": [
+      464306176,
+      "d06ec1196461a6965cef64628f9172ec0ef302bc7a71cb20beeb56708c713717"
+    ],
+    "moe_L19.tffp6": [
+      474791936,
+      "29736332ea9a169be2a370f2557c34ed779848d9c03d568a508cd779a03f0ae5"
+    ],
+    "moe_L20.tffp6": [
+      480886784,
+      "25be509b7ecb3e6daa3a600837b0fbb68dad7f7556d3b20c20b7504bc21c8d17"
+    ],
+    "moe_L21.tffp6": [
+      489406464,
+      "1442df857707bec1217767fed4a66b2d87b36f27970043ca59a9efca5dc63f1a"
+    ],
+    "moe_L22.tffp6": [
+      476626944,
+      "18c2a8fa982166b7841a529e8cd9d41c3da2166f2318b0aa7235e63583d5c2ad"
+    ],
+    "moe_L23.tffp6": [
+      475643904,
+      "9f8b12081d3ce3a2733abc24fd12133e4d8049069af50454f8603d55f651c8f3"
+    ],
+    "moe_L24.tffp6": [
+      466141184,
+      "500f33e581dcf4bb91048e8a9f0fb51fc786fe8baa5e2b22fcbf8e1fe042580b"
+    ],
+    "moe_L25.tffp6": [
+      473808896,
+      "ad464bfd0f033724d11548aa967e92e7396f1b10d92f745041b84aeb56d61fbe"
+    ],
+    "moe_L26.tffp6": [
+      462209024,
+      "4f5dc0a31360a8f7d40b57795a0f66732c0d8702f54645f4efbcf5462c630eac"
+    ],
+    "moe_L27.tffp6": [
+      481148928,
+      "f64a5f7c4d3a2a2b2bc67054a9fe1098e3e26badf87156af3385adf644d72668"
+    ],
+    "moe_L28.tffp6": [
+      484425728,
+      "6f358088544e5d807562fd093561f8441fe19660dc200a898f1070344047e787"
+    ],
+    "moe_L29.tffp6": [
+      465813504,
+      "6087a57bb360e86b266037019fd836f296b5b9999da65712c496c8979029e9ba"
+    ],
+    "moe_L30.tffp6": [
+      475185152,
+      "fccd3b8b91851d0886f6ffd7e85eab59e9390713a8d68ec9d907c8385f487758"
+    ],
+    "moe_L31.tffp6": [
+      473219072,
+      "ff06dd579252c8ab3fb44bed885df0cb85cd3a65a1bd7103a809dab6effabee9"
+    ],
+    "moe_L32.tffp6": [
+      481411072,
+      "85b81cc0694398a32aaaaeee65f7c59933afd780094af36de53c0c76304725b3"
+    ],
+    "moe_L33.tffp6": [
+      474267648,
+      "e252db8146ed32d0ea373704a1970e958701617df81f4d99658192fde33654a4"
+    ],
+    "moe_L34.tffp6": [
+      473939968,
+      "6bf3500fd6f0b8254c18a740bf82a065449eef284a645cdfbe5c47e16d5bcc1c"
+    ],
+    "moe_L35.tffp6": [
+      463519744,
+      "d79b0d209658def1a37e6edf8eeaa4a578756dd124c6b2a411743cea7785027a"
+    ],
+    "moe_L36.tffp6": [
+      455786496,
+      "177377a8cd84f9477ff8310d49fe8310322c1484ac8346c4d6a45ceb578bebdc"
+    ],
+    "moe_L37.tffp6": [
+      459128832,
+      "8160e1261815d7a43da7526a4ff5bf78579377e22067ca1efb5e037551e03c7d"
+    ],
+    "moe_L38.tffp6": [
+      448315392,
+      "13cdabad0106eb1b878923dcf5b015f463c8765514501f23fba9ca092715b9f3"
+    ],
+    "moe_L39.tffp6": [
+      509853696,
+      "f90242d83d020afb0e59b50a17028f15d120dd2adca33de40737cef1279f9a62"
+    ],
+    "preprocessor_config.json": [
+      476,
+      "87f21cf5bc2c54d3932ae6f9c1a7a7bae4fa08f622a78b92242ff291f1aaad3b"
+    ],
+    "processor_config.json": [
+      132,
+      "7d9a7834fe6f1b1510142f99002d51cef1654761976925642f08997b4dc276af"
+    ],
+    "tiktoken.model": [
+      4827458,
+      "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315"
+    ],
+    "tokenizer_config.json": [
+      7334,
+      "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15"
+    ],
+    "video_preprocessor_config.json": [
+      471,
+      "c84e9c5e79d3d05b7cdd19362a03d9b41cc1cc1af4c41b7ddabe399c1628a85a"
+    ]
+  }
+}

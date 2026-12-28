@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import time
 
 if __package__:
     from . import parity, protocol, run
@@ -36,7 +37,9 @@ def prose(directory, sources):
             tmp.replace(path)
         sources[url] = hashlib.sha256(path.read_bytes()).hexdigest()
         book_text = path.read_text(encoding='utf-8-sig')
-        yield book_text.split('\n' + start + '\n', 1)[1].split('*** END OF THE PROJECT GUTENBERG', 1)[0]
+        _, marker, content = book_text.partition('\n' + start + '\n')
+        require(marker, f'unexpected book format: {path}')
+        yield content.split('*** END OF THE PROJECT GUTENBERG', 1)[0]
 
 
 def source_files(root):
@@ -153,13 +156,18 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
-def sweep(args):
+def sweep(args, expected=None):
     meta = run.metadata(args)
     root = Path('build/reference') / meta['reference_revision'] / 'zig'
     inputs, sources = prepare(args, root)
     plan = list(schedule(args.windows, args.workloads, args.modes))
     hashes = {f'{c}-{w}': protocol.token_sha(request(inputs, c, w)['prompt'])
               for c in args.windows for w in args.workloads}
+    if expected:
+        require(meta['reference_revision'] == expected['metadata']['reference_revision'],
+                'TensorFold revision differs from the published build')
+        for key, digest in hashes.items():
+            require(digest == expected['prompts'].get(key), f'{key}: prompt differs from the published input')
     config = dict(schema='artery-context-sweep-1', metadata=meta, prose=sources, prompts=hashes,
                   windows=args.windows, workloads=args.workloads, modes=args.modes, measurements=len(plan),
                   max_tokens=REPLY, warmup_prompt=2064, warmup_reply=8, parallel=1, prompt_cache=False,
@@ -179,13 +187,18 @@ def sweep(args):
         protocol.save(path, report)
         print(now(), 'Starting', tag, flush=True)
         try:
+            # On macOS monotonic time stops during sleep, but wall time does not.
+            offset = time.time() - time.monotonic()
             result = sample(args, tag, label, mode, body)
+            delta = time.time() - time.monotonic() - offset
+            require(abs(delta) < 3, f'sleep or clock jump ({delta:.1f}s); rerun to resume')
             require(result['prompt_sha256'] == hashes[f'{context}-{workload}'], 'prompt digest mismatch')
         except (ValueError, RuntimeError, OSError) as exc:
             report['errors'][tag] = str(exc)[:1500]
             print(now(), 'Failed', tag, str(exc)[:320], flush=True)
         else:
-            samples[tag] = dict(result, workload=workload, finished=now())
+            samples[tag] = dict(result, workload=workload, started=report['active']['started'],
+                                finished=now(), sleep_delta_s=delta)
             report['errors'].pop(tag, None)
             print(now(), 'Measured', tag, 'prefill %.2f decode %.2f accepted %d/%d' % (
                 result['prefill_tps'], result['decode_tps'], result['accepted'], result['drafted']), flush=True)
@@ -197,6 +210,7 @@ def sweep(args):
     report['finished'] = now()
     protocol.save(path, report)
     print('Complete:', path, flush=True)
+    return report
 
 
 def main():
@@ -209,6 +223,10 @@ def main():
     p.add_argument('--inputs', type=Path, default=Path('build/context-inputs'))
     p.add_argument('--output', type=Path, default=Path('build/context-sweep'))
     args = p.parse_args()
+    execute(args)
+
+
+def execute(args, expected=None):
     for values in (args.windows, args.workloads, args.modes):
         require(len(set(values)) == len(values), 'duplicate benchmark selection')
     args.base = f'http://{run.HOST}:{args.port}'
@@ -217,7 +235,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     with (args.output / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        sweep(args)
+        return sweep(args, expected)
 
 
 if __name__ == '__main__':

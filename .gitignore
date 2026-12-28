@@ -5,3 +5,4 @@
 __pycache__/
 *.safetensors
 *.tffp6
+.DS_Store
