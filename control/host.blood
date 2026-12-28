@@ -1,0 +1,71 @@
+namespace artery
+
+// The context is an opaque handle valid only during this forward pass.
+priv extern service Backend {
+    fn step(context: u64, layer: u32, operation: u32) -> u8 = "control_step"
+}
+
+// Operation numbers are shared with bridge.zig. Every call reaches the same
+// TensorFold operator as the Zig loop, including the PLE writeback barrier.
+priv const EMBED: u32 = 1
+priv const PLE: u32 = 2
+priv const MIX_ATTN: u32 = 3
+priv const DELTA: u32 = 4
+priv const INDEXED: u32 = 5
+priv const ADD_ATTN: u32 = 6
+priv const MIX_MLP: u32 = 7
+priv const EXPERTS: u32 = 8
+priv const ADD: u32 = 9
+priv const ADD_NEXT: u32 = 10
+priv const ADD_HEAD: u32 = 11
+priv const READOUT: u32 = 12
+
+priv fn traverse(context: u64, layout: [u8]) -> u8 needs { Backend } {
+    let draft = layout.len() == 1
+    if !draft && layout.len() != 40 { return 0 }
+    for i in 0..layout.len() {
+        let expected: u8 = if i == 1 { 2 } else if draft || i % 4 == 3 { 1 } else { 0 }
+        if layout[i] != expected { return 0 }
+    }
+    if Backend.step(context, 0, EMBED) == 0 { return 0 }
+    for i in 0..layout.len() {
+        let layer = i.to_u32()
+        if layout[i] == 2 && Backend.step(context, layer, PLE) == 0 { return 0 }
+        let attention = if layout[i] == 1 { INDEXED } else { DELTA }
+        let finish = if draft || i == 0 { ADD } else if i == 39 { ADD_HEAD } else { ADD_NEXT }
+        if Backend.step(context, layer, MIX_ATTN) == 0 ||
+           Backend.step(context, layer, attention) == 0 ||
+           Backend.step(context, layer, ADD_ATTN) == 0 ||
+           Backend.step(context, layer, MIX_MLP) == 0 ||
+           Backend.step(context, layer, EXPERTS) == 0 ||
+           Backend.step(context, layer, finish) == 0 { return 0 }
+    }
+    Backend.step(context, 0, READOUT)
+}
+
+@export("control_blood_graph")
+pub fn blood_graph(context: u64, layout: [u8]) -> u8 {
+    provide { Backend } { traverse(context, layout) }
+}
+
+// src/policy.blood supplies the same policies as the standalone engine.
+pub const PREFILL_WINDOW: u64 = 16
+pub const WINDOW: u64 = 32
+
+@export("control_blood_cut")
+pub fn blood_cut(start: u64, size: u64, window: u64, chunks: [u32], marks: [u32]) -> u64 {
+    prefill_end(start, size, window, 0, chunks, marks)
+}
+
+@export("control_blood_verify")
+pub fn blood_verify(tokens: [u32], picks: [u32], mut path: [u32], mut follow: [u32]) -> u64 {
+    verify_chain(tokens, picks, mut path, mut follow)
+}
+
+@export("control_blood_frame")
+pub fn blood_frame(rows: u64, keep: u64, last: u32) -> u64 {
+    if keep > rows { return 0 }
+    if keep == 0 { return 1 }
+    if last != 0 { return if keep == rows { 2 } else { 0 } }
+    keep + 1
+}
