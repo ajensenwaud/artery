@@ -1,6 +1,10 @@
 # Artery: Fast inference engine written in Blood (using TensorFold as the starting point)
 
-Artery is a prototype for measuring **Blood versus Zig in a working AI inference engine**. It runs one model, Qwen4-35B-A3B, on Metal. The reference is [TensorFold](https://github.com/ashhart/TensorFold), built from unmodified Zig source. The purpose is **not** to provide a competing implementation, but to explore the limits of what Blood can potentially do for inference and local AI.
+## Summary
+
+Artery is a prototype for measuring **Blood versus Zig performance in a working AI inference engine** setting. It runs one model, Qwen4-35B-A3B, on Metal. The reference is [TensorFold](https://github.com/ashhart/TensorFold), built from unmodified Zig source. The purpose is **not** to provide a competing implementation, but to explore the limits of what Blood can potentially do for inference and local AI.
+
+**TLDR;:** Blood is not faster than Zig for AI inference when using the same inference methodology (TensorFold), model, and kernels. Performance on pre-fill and decode is on-par, which is well done for a completely new language at the time of writing (29 Dec 2026).
 
 ## Run it yourself
 
