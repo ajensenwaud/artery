@@ -1,6 +1,6 @@
 # Credits
 
-## Ash Hart — TensorFold
+## TensorFold - the reference inference implementation
 
 **[Ash Hart](https://github.com/ashhart) created [TensorFold](https://github.com/ashhart/TensorFold).** TensorFold is the reference implementation for Artery’s Qwen4 port and the Zig engine measured in the benchmark. Thank you to Ash and the TensorFold contributors for making the engine, model packaging and implementation details available.
 
