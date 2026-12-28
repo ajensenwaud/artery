@@ -1,52 +1,71 @@
-# Artery: Blood vs Zig on TensorFold’s Metal backend
+# Artery: Fast inference engine written in Blood (using TensorFold as the starting point)
 
-Artery is a prototype that tests whether switching inference scheduling from Zig to Blood changes the speed of Qwen4-35B-A3B on Apple Silicon. Both hosts use the same TensorFold Metal kernels.
-
-**Neither host was consistently faster.** Across six paired workloads, Blood’s median throughput relative to Zig was **0.35% higher for prefill** and **0.08% lower for decode**. We ran each host once per workload, so these measurements can’t establish a language-level speed advantage.
+Artery is a prototype for measuring **Blood versus Zig in a working AI inference engine**. It runs one model, Qwen4-35B-A3B, on Metal. The reference is [TensorFold](https://github.com/ashhart/TensorFold), built from unmodified Zig source. The purpose is **not** to provide a competing implementation, but to explore the limits of what Blood can potentially do for inference and local AI.
 
 ## Run it yourself
 
-From the repository root on a Mac plugged into power, run:
+Clone the repo and run:
 
 ```sh
 ./control/benchmark.sh --wait-ac
 ```
 
-You’ll need Apple Silicon, Python 3.9 or newer, full Xcode with the Metal toolchain, and about 60 GB of free disk space. If Metal is missing, run `xcodebuild -downloadComponent MetalToolchain`.
+**Before you start:** use an Apple Silicon Mac, Python 3.9 or newer, and full Xcode with the Metal toolchain. If Metal is missing, run `xcodebuild -downloadComponent MetalToolchain`. Allow approx. **60 GB of free disk**. We tested on a 128 GB M5 Max -- the minimum usable memory has not been established.
 
-The script downloads and verifies the pinned tools and model, builds the benchmark and checks both hosts against TensorFold before timing them. The 12 timed trials took about 2½ hours on our 128 GB M5 Max, excluding setup. Rerun the command to resume. Use `python3 bench/control_report.py` to inspect completed pairs.
+The script fetches pinned tools and model files as needed, verifies their checksums, builds the benchmark, and runs **12 trials**: prose and code at 32K, 64K and 128K, with the drafter on. It reuses a complete Hugging Face cache when available. No package manager, Python packages or API keys are required. Allow ~2½ hrs for the timed trials on an M5 Max. Plug the Mac into power.
 
-## Results
+```sh
+python3 bench/control_report.py
+```
 
-Apple M5 Max · 128 GB unified memory · macOS 27.0.1 · Xcode 27.3 · Blood 0.0.25 · Zig 0.17.0
+The second command shows progress without launching either model. Rerunning the first command skips completed trials if the inputs and binaries still match. If the Mac sleeps during a trial, the runner flags it for a retry. Use a new directory to start over.
 
-Rates are **tokens per second** with the MTP drafter on. Each Δ is `(Blood / Zig − 1) × 100%`, calculated before rounding. The headline figures are the medians of the six differences in each column.
+## Measurements
 
-| Window | Input | Zig prefill | Blood prefill | Prefill Δ | Zig decode | Blood decode | Decode Δ |
-|---:|:---|---:|---:|---:|---:|---:|---:|
-| 32K | Prose | 100.47 | 104.47 | +3.99% | 32.75 | 36.07 | +10.16% |
-| 32K | Code | 106.27 | 106.32 | +0.04% | 42.16 | 41.25 | −2.16% |
-| 64K | Prose | 107.93 | 108.65 | +0.67% | 35.64 | 35.40 | −0.68% |
-| 64K | Code | 106.67 | 104.45 | −2.09% | 41.14 | 40.34 | −1.94% |
-| 128K | Prose | 103.38 | 104.92 | +1.49% | 34.35 | 35.32 | +2.81% |
-| 128K | Code | 103.77 | 103.67 | −0.10% | 34.71 | 34.89 | +0.52% |
+Configuration: Apple M5 Max · 128 GB unified memory · macOS 27.0.1 · Xcode 27.3 · Blood 0.0.25 · Zig 0.17.0. Rates are **tokens per second**. Each ratio is Blood divided by Zig, computed before rounding. Each cell is one run -- more turns will add to the precision.
 
-All six pairs matched on recorded Metal dispatch fingerprints, output token IDs and draft acceptance counts. Neither host reused cached prompt tokens.
+Blood’s median difference from Zig was **+0.35% for prefill** and **−0.08% for decode**. Both hosts used the same TensorFold Metal kernels.
 
-[Raw measurements and verification records](results/control/m5-max/mtp-32-128.json) · [Benchmark script](bench/control.py)
+### Drafter on — prefill
 
-## What changed between runs
+| Window | Input | Zig host | Blood host | Ratio |
+|---:|:---|---:|---:|---:|
+| 32K | Prose | 100.47 | 104.47 | 1.0399× |
+| 32K | Code | 106.27 | 106.32 | 1.0004× |
+| 64K | Prose | 107.93 | 108.65 | 1.0067× |
+| 64K | Code | 106.67 | 104.45 | 0.9791× |
+| 128K | Prose | 103.38 | 104.92 | 1.0149× |
+| 128K | Code | 103.77 | 103.67 | 0.9990× |
 
-One instrumented [TensorFold](https://github.com/ashhart/TensorFold/tree/ea4b16a53f07c0dd73359d3e87319e9beb49281e) executable switches between [Blood](control/host.blood) and [Zig](control/bridge.zig) for graph traversal, prompt chunk boundaries, draft acceptance and recurrent state selection. Both use the same server, caches, operator interface and unmodified Metal kernels. The rates measure inference with each scheduler, not time spent in the scheduler alone.
+### Drafter on — decode
 
-- **Inputs:** Both hosts use the same [Qwen4-35B-A3B checkpoint](https://huggingface.co/TensorFold/Qwen4-35B-A3B-TFQ-Ultra-4.50bpw/tree/ecc9af014a43f7fe9d2774f008dae816544dfce4) and prompt tokens from *War and Peace* or TensorFold source code. Each window includes 128 generated tokens. K means 1,024 tokens.
-- **Warm-up:** Each trial starts a fresh server, processes 2,064 input tokens and generates 8 tokens before the timed request. Only one server runs at a time.
-- **Timing:** Prefill is the prompt token count divided by the time to the first generated token. Decode is 127 divided by the seconds spent generating the remaining 127 tokens. Both exclude model loading, tokenization and HTTP transport.
+| Window | Input | Zig host | Blood host | Ratio | Accepted / proposed, each |
+|---:|:---|---:|---:|---:|---:|
+| 32K | Prose | 32.75 | 36.07 | 1.1016× | 54/73 |
+| 32K | Code | 42.16 | 41.25 | 0.9784× | 63/63 |
+| 64K | Prose | 35.64 | 35.40 | 0.9932× | 52/74 |
+| 64K | Code | 41.14 | 40.34 | 0.9806× | 63/63 |
+| 128K | Prose | 34.35 | 35.32 | 1.0281× | 52/74 |
+| 128K | Code | 34.71 | 34.89 | 1.0052× | 51/75 |
+
+Both hosts generated the same **768 output token IDs** across the six pairs and accepted **335 of 422 proposals** each. The recorded Metal dispatch fingerprints matched for every pair.
+
+# How the comparison works
+
+- **Same weights and inputs.** Both hosts load [Qwen4-35B-A3B-TFQ-Ultra-4.50bpw](https://huggingface.co/TensorFold/Qwen4-35B-A3B-TFQ-Ultra-4.50bpw/tree/ecc9af014a43f7fe9d2774f008dae816544dfce4). Artery tokenizes each prompt once for both hosts. Prose comes from *War and Peace*. Code comes from the pinned [TensorFold source](https://github.com/ashhart/TensorFold/tree/ea4b16a53f07c0dd73359d3e87319e9beb49281e). The benchmark checks prompt hashes against the published records.
+- **Full windows.** K means 1,024 tokens. Each window holds the prompt plus exactly 128 generated tokens. At 128K that is 130,944 input tokens and 128 output tokens. Greedy sampling, seed 42, no early EOS, one lane, no prompt or reply reuse.
+- **Cold prompt, warm server.** Each trial starts a fresh server, warms it with 2,064 input and 8 output tokens, then sends the timed request. Only one server runs at a time. The MTP (multi-token prediction) head proposes one token per eligible step. TensorFold’s copied continuations are capped at zero with `TF_X3_COPY_CAP=0`.
+- **Server timers.** Prefill is prompt tokens divided by seconds through the first generated token. Decode is the remaining 127 tokens divided by decode seconds. These are not end-to-end rates: model loading, prompt tokenization and HTTP transport are excluded.
+- **Scope.** The unmodified TensorFold server checks correctness before timing. The timed runs switch between [Blood](control/host.blood) and [Zig](control/bridge.zig) in one TensorFold executable for graph traversal, prompt chunk boundaries, draft acceptance and recurrent state selection. The server, operators and Metal kernels are shared. Identical sampled tokens do not prove identical logits or general model quality. These trials did not run quality evaluations.
+
+### Evidence
+
+[Draft-on observations](results/control/m5-max/mtp-32-128.json)
+
+The [Blood engine](src/), [Metal kernels and native bridge](native/), [benchmark harness](bench/control.py) and [build scripts](tools/) are included. `make test` runs the Blood checks and Python tests. `make integration MODEL=/path/to/snapshot` exercises a real local Artery server.
 
 ## Credits
-
-Artery builds on [TensorFold](https://github.com/ashhart/TensorFold), created by Ash Hart. See [CREDITS.md](CREDITS.md) for contributors, sources and licenses.
+Artery is built on Ash Hart's TensorFold inference engine. It is not meant as a competitor, merely an experiment. See [CREDITS.md] for details. If we accidentally left anyone out of the CREDITS.md, we apologise in advance.
 
 ## License
-
-[Apache 2.0](LICENSE)
+Artery is licensed under Apache-2.0, similar to TensorFold.
