@@ -64,7 +64,7 @@ Both hosts generated the same **768 output token IDs** across the six pairs and 
 
 ### Evidence
 
-[Draft-on observations](results/control/m5-max/mtp-32-128.json)
+Refer [Draft-on observations](results/control/m5-max/mtp-32-128.json), which shows runs from 32K, 64K, and 128K context size. More receipts are welcome.
 
 The [Blood engine](src/), [Metal kernels and native bridge](native/), [benchmark harness](bench/control.py) and [build scripts](tools/) are included. `make test` runs the Blood checks and Python tests. `make integration MODEL=/path/to/snapshot` exercises a real local Artery server.
 
