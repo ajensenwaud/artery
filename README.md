@@ -1,4 +1,4 @@
-# Artery: Fast inference engine written in Blood (using TensorFold as the starting point)
+# Artery: Fast inference engine written in Blood (built on TensorFold)
 
 ## Summary
 
